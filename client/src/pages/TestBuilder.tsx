@@ -23,6 +23,10 @@ interface QDraft {
   explanation: string;
   score: number;
   options: QOption[];
+  /** Essay only. */
+  minWords?: string;
+  maxWords?: string;
+  rubric?: { name: string; max: number }[];
 }
 interface Meta {
   title: string;
@@ -44,7 +48,7 @@ interface Meta {
 
 const LETTERS = 'ABCDEFGHIJKL';
 const uid = () => Math.random().toString(36).slice(2);
-const TYPES: QuestionType[] = ['single', 'multiple', 'yes_no', 'true_false', 'short_text'];
+const TYPES: QuestionType[] = ['single', 'multiple', 'yes_no', 'true_false', 'short_text', 'essay'];
 
 function blankQuestion(type: QuestionType = 'single'): QDraft {
   const options =
@@ -54,7 +58,10 @@ function blankQuestion(type: QuestionType = 'single'): QDraft {
         ? [{ text: 'true', isCorrect: true }, { text: 'false', isCorrect: false }]
         : type === 'short_text'
           ? [{ text: '', isCorrect: true }]
-          : [0, 1, 2, 3].map(() => ({ text: '', isCorrect: false }));
+          : type === 'essay'
+            ? []
+            : [0, 1, 2, 3].map(() => ({ text: '', isCorrect: false }));
+  if (type === 'essay') return { key: uid(), type, text: '', imageUrl: null, explanation: '', score: 10, options, minWords: '', maxWords: '', rubric: [] };
   return { key: uid(), type, text: '', imageUrl: null, explanation: '', score: 1, options };
 }
 
@@ -62,6 +69,14 @@ function questionErrors(q: QDraft): string[] {
   const e: string[] = [];
   if (!q.text.trim()) e.push('missing_question');
   if (!(q.score > 0)) e.push('invalid_score');
+  if (q.type === 'essay') {
+    const min = Number(q.minWords) || 0;
+    const max = Number(q.maxWords) || 0;
+    if (min && max && min > max) e.push('essay_words_range');
+    if (q.rubric?.some((c) => !c.name.trim() || !(c.max > 0))) e.push('essay_rubric_invalid');
+    if (q.score > 100) e.push('essay_score_too_big');
+    return e;
+  }
   const filled = q.options.filter((o) => o.text.trim() || (q.type !== 'short_text' && o.imageUrl));
   const correct = filled.filter((o) => o.isCorrect).length;
   if (q.type === 'short_text') {
@@ -98,6 +113,7 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
   };
   const changeType = (type: QuestionType) => {
     const b = blankQuestion(type);
+    if (type === 'essay' || q.type === 'essay') return set({ ...b, key: q.key, text: q.text, imageUrl: q.imageUrl, explanation: q.explanation });
     const keep = (type === 'single' || type === 'multiple') && (q.type === 'single' || q.type === 'multiple');
     set({ type, options: keep ? q.options.map((o, i) => ({ ...o, isCorrect: type === 'single' ? i === q.options.findIndex((x) => x.isCorrect) : o.isCorrect })) : b.options });
   };
@@ -140,7 +156,7 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
         </Select>
         <span className="row gap-sm small muted">
           {t('builder.points')}
-          <Input className="sm" type="number" min={0.5} max={100} step={0.5} style={{ width: 72 }} value={q.score} onChange={(e) => set({ score: Number(e.target.value) })} />
+          <Input className="sm" type="number" min={0.5} max={100} step={0.5} style={{ width: 72 }} value={q.score} readOnly={!!q.rubric?.length} title={q.rubric?.length ? t('essay.scoreFromRubric') : undefined} onChange={(e) => set({ score: Number(e.target.value) })} />
         </span>
         <span className="grow" />
         <Button size="sm" variant="ghost" className="icon" disabled={n === 1} onClick={() => onMove(-1)} title={t('builder.moveUp')}>
@@ -181,7 +197,9 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
       </div>
 
       <div className="mt">
-        {q.type === 'short_text' ? (
+        {q.type === 'essay' ? (
+          <EssaySettings q={q} set={set} />
+        ) : q.type === 'short_text' ? (
           <>
             <div className="label">{t('builder.acceptedAnswers')}</div>
             {q.options.map((o, i) => (
@@ -256,6 +274,53 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
   );
 }
 
+/** Essay: word limits and the grading criteria; with criteria the question's score is their sum. */
+function EssaySettings({ q, set }: { q: QDraft; set: (p: Partial<QDraft>) => void }) {
+  const { t } = useI18n();
+  const rubric = q.rubric ?? [];
+  const setRubric = (r: { name: string; max: number }[]) =>
+    set({ rubric: r, ...(r.length ? { score: Math.round(r.reduce((s, c) => s + (Number(c.max) || 0), 0) * 100) / 100 } : {}) });
+  return (
+    <div className="essay-settings">
+      <div className="row wrap gap-sm">
+        <Field label={t('essay.minWords')}>
+          <Input type="number" min={0} max={10000} style={{ width: 130 }} value={q.minWords ?? ''} placeholder={t('essay.noLimit')} onChange={(e) => set({ minWords: e.target.value })} />
+        </Field>
+        <Field label={t('essay.maxWords')}>
+          <Input type="number" min={1} max={10000} style={{ width: 130 }} value={q.maxWords ?? ''} placeholder={t('essay.noLimit')} onChange={(e) => set({ maxWords: e.target.value })} />
+        </Field>
+      </div>
+      <div className="label mt-sm">{t('essay.rubric')}</div>
+      <div className="tiny muted mb-sm">{t('essay.rubricHint')}</div>
+      {rubric.map((c, i) => (
+        <div className="opt-row" key={i}>
+          <span className="opt-letter">{i + 1}</span>
+          <Input className="grow" value={c.name} placeholder={t('essay.criterionPlaceholder')} maxLength={200} onChange={(e) => setRubric(rubric.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+          <span className="row gap-sm small muted nowrap">
+            {t('essay.criterionMax')}
+            <Input type="number" min={0.5} max={100} step={0.5} style={{ width: 72 }} value={c.max} onChange={(e) => setRubric(rubric.map((x, j) => (j === i ? { ...x, max: Number(e.target.value) } : x)))} />
+          </span>
+          <Button size="sm" variant="ghost" className="icon" onClick={() => setRubric(rubric.filter((_, j) => j !== i))} aria-label={t('common.delete')}>
+            <X />
+          </Button>
+        </div>
+      ))}
+      {rubric.length < 10 && (
+        <div className="row wrap gap-sm mt-sm">
+          <Button size="sm" variant="ghost" onClick={() => setRubric([...rubric, { name: '', max: 5 }])}>
+            <Plus /> {t('essay.addCriterion')}
+          </Button>
+          {!rubric.length && (
+            <Button size="sm" variant="ghost" onClick={() => setRubric(['essay.c.content', 'essay.c.structure', 'essay.c.language', 'essay.c.argument'].map((k) => ({ name: t(k), max: 5 })))}>
+              <Plus /> {t('essay.sampleRubric')}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TestBuilder() {
   const { id } = useParams();
   const isNew = !id;
@@ -322,6 +387,9 @@ export function TestBuilder() {
             explanation: q.explanation,
             score: q.score,
             options: q.options.map((o: any) => ({ text: o.text, isCorrect: !!o.is_correct, imageUrl: o.image_url ?? null })),
+            ...(q.type === 'essay'
+              ? { minWords: q.min_words ? String(q.min_words) : '', maxWords: q.max_words ? String(q.max_words) : '', rubric: q.rubric ?? [] }
+              : {}),
           }))
         : [blankQuestion()],
     );
@@ -371,6 +439,13 @@ export function TestBuilder() {
       explanation: q.explanation,
       score: Number(q.score),
       options: q.options.map((o) => ({ text: o.text.trim(), isCorrect: o.isCorrect, imageUrl: o.imageUrl ?? null })),
+      ...(q.type === 'essay'
+        ? {
+            minWords: q.minWords ? Number(q.minWords) : null,
+            maxWords: q.maxWords ? Number(q.maxWords) : null,
+            rubric: q.rubric?.length ? q.rubric.map((c) => ({ name: c.name.trim(), max: Number(c.max) })) : null,
+          }
+        : {}),
     }));
 
   /** Saves the test and returns its id (or undefined on failure). */
@@ -546,6 +621,9 @@ export function TestBuilder() {
               </Button>
               <Button variant="ghost" onClick={() => setQuestions((s) => [...s, blankQuestion('short_text')])}>
                 <Plus /> {t('qtype.short_text')}
+              </Button>
+              <Button variant="ghost" onClick={() => setQuestions((s) => [...s, blankQuestion('essay')])}>
+                <Plus /> {t('qtype.essay')}
               </Button>
             </div>
           </fieldset>

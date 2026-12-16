@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, EyeOff, Info, MinusCircle, RotateCcw, ShieldAlert, Trophy, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, EyeOff, Hourglass, Info, MinusCircle, PenLine, RotateCcw, ShieldAlert, Trophy, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, useApi } from '../api';
@@ -10,6 +10,42 @@ import { Badge, Button, Card, Field, Input, Loader, Modal, PageHead, Textarea, u
 import { useFormat, useI18n } from '../i18n';
 import { useLoc, useSubjectName } from '../localize';
 import { violationText } from '../proctoring';
+import { RubricList, wordCount } from '../components/Essay';
+
+/** An essay as the student wrote it, with the teacher's scores and comments once graded. */
+export function EssayResult({ e, n }: { e: any; n?: number }) {
+  const { t } = useI18n();
+  const tr = useLoc();
+  return (
+    <Card>
+      <div className="row between" style={{ alignItems: 'flex-start' }}>
+        <div>
+          {n ? <div className="small muted">{t('result.questionN', { n })}</div> : null}
+          <RichText text={tr(e)} className="bold" />
+        </div>
+        {e.graded ? (
+          <Badge tone="blue">
+            {e.score} / {e.max_score}
+          </Badge>
+        ) : (
+          <Badge tone="orange">{t('essay.pending')}</Badge>
+        )}
+      </div>
+      <div className="essay-text mt">{e.answer || <span className="muted">{t('essay.notWritten')}</span>}</div>
+      <div className="tiny muted mt-sm">{t('essay.words', { n: wordCount(e.answer) })}</div>
+      {e.graded && <RubricList rubric={e.rubric} scores={e.criteria} />}
+      {e.comment && (
+        <div className="alert info mt-sm" style={{ textAlign: 'left' }}>
+          <Info />
+          <div>
+            <div className="tiny bold">{t('essay.teacherComment')}</div>
+            <div className="pre">{e.comment}</div>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
 
 function ReviewItem({ q, n }: { q: any; n: number }) {
   const { t } = useI18n();
@@ -124,16 +160,21 @@ export function AttemptResult() {
               subtitle={`${r.student.last_name} ${r.student.first_name} · ${f.dateTime(r.completed_at)}`}
               back={{ to: r.can_open_test ? `/app/tests/${r.test.id}` : `/app/students/${r.student.id}`, label: t('common.back') }}
               actions={
-                me.role === 'admin' && (
-                  <Button onClick={() => setAdjust(true)}>{t('result.adjust')}</Button>
-                )
+                <>
+                  {r.essays?.length > 0 && me.role !== 'auditor' && (
+                    <Link to={`/app/reviews/${r.id}`} className={`btn ${r.pending_review ? 'primary' : ''}`}>
+                      <PenLine size={17} /> {r.pending_review ? t('essay.gradeNow') : t('essay.openGrading')}
+                    </Link>
+                  )}
+                  {me.role === 'admin' && <Button onClick={() => setAdjust(true)}>{t('result.adjust')}</Button>}
+                </>
               }
             />
           )}
           <div className="card center" style={{ maxWidth: 720, margin: '0 auto', padding: '32px 24px' }}>
             {me.role === 'student' && (
               <>
-                <div style={{ fontSize: 44 }}>{r.violation ? '⛔' : r.show_result ? (r.passed ? '🏆' : '📘') : '✅'}</div>
+                <div style={{ fontSize: 44 }}>{r.violation ? '⛔' : r.pending_review ? '⏳' : r.show_result ? (r.passed ? '🏆' : '📘') : '✅'}</div>
                 <h1>{r.violation ? t('result.violationTitle') : t('result.finished')}</h1>
                 <p className="muted" style={{ marginTop: 6 }}>
                   {sn(r.test.subject)} — {tr(r.test, 'title')}
@@ -156,7 +197,16 @@ export function AttemptResult() {
                 <ShieldAlert /> {t('result.warningGiven', { reason: reasonText(r.warning, r.warning_detail) })}
               </div>
             )}
-            {r.show_result ? (
+            {r.pending_review && (
+              <div className="alert warning mt" style={{ textAlign: 'left' }}>
+                <Hourglass />
+                <div>
+                  <b>{t('essay.pendingTitle')}</b>
+                  <div>{t(me.role === 'student' ? 'essay.pendingStudent' : 'essay.pendingStaff')}</div>
+                </div>
+              </div>
+            )}
+            {r.show_result && !(r.pending_review && me.role === 'student') ? (
               <>
                 <div className="row" style={{ justifyContent: 'center', margin: '20px 0 6px' }}>
                   <ScoreRing value={r.percentage ?? 0} />
@@ -193,7 +243,7 @@ export function AttemptResult() {
                   </div>
                 </div>
               </>
-            ) : (
+            ) : r.pending_review && me.role === 'student' ? null : (
               <div className="alert info mt" style={{ justifyContent: 'center' }}>
                 <EyeOff /> {t('result.hiddenByTeacher')}
               </div>
@@ -222,12 +272,18 @@ export function AttemptResult() {
               </div>
             )}
           </div>
-          {review && r.review && (
+          {r.essays?.length > 0 && (
+            <div className="stack mt" style={{ maxWidth: 820, margin: '24px auto 0' }}>
+              <h2>{t(me.role === 'student' ? 'essay.myEssays' : 'essay.essays')}</h2>
+              {r.essays.map((e: any) => (
+                <EssayResult key={e.id} e={e} />
+              ))}
+            </div>
+          )}
+          {review && r.review && r.review.some((q: any) => q.type !== 'essay') && (
             <div className="stack mt" style={{ maxWidth: 820, margin: '24px auto 0' }}>
               <h2>{t('result.review')}</h2>
-              {r.review.map((q: any, i: number) => (
-                <ReviewItem key={q.id} q={q} n={i + 1} />
-              ))}
+              {r.review.map((q: any, i: number) => (q.type === 'essay' ? null : <ReviewItem key={q.id} q={q} n={i + 1} />))}
             </div>
           )}
           {adjust && (

@@ -207,7 +207,7 @@ export function StudentDashboard() {
                           {sn(r.subject_name)} · {f.date(r.completed_at)}
                         </div>
                       </div>
-                      {r.show_result ? <PctBadge value={r.percentage} /> : <Badge>{t('student.resultHidden')}</Badge>}
+                      {r.pending_review ? <Badge tone="orange">{t('essay.pending')}</Badge> : r.show_result ? <PctBadge value={r.percentage} /> : <Badge>{t('student.resultHidden')}</Badge>}
                     </Link>
                   ))
                 ) : (
@@ -296,6 +296,8 @@ interface MyAttempt {
   passed: number | null;
   finish_reason: string | null;
   show_result: number;
+  /** An essay waits for the teacher's grading. */
+  pending_review?: number;
 }
 
 export function MyResults() {
@@ -318,7 +320,7 @@ export function MyResults() {
             (a) =>
               (!subject || a.subject_name === subject) &&
               matchesSearch(search, a.title, a.subject_name) &&
-              (!outcome || (outcome === 'hidden' ? !a.show_result : !!a.show_result && (outcome === 'passed') === !!a.passed)),
+              (!outcome || (outcome === 'hidden' ? !a.show_result : !!a.show_result && !a.pending_review && (outcome === 'passed') === !!a.passed)),
           );
           const visible = done.filter((a) => a.show_result && a.percentage != null);
           const avg = visible.length ? visible.reduce((s, a) => s + (a.percentage ?? 0), 0) / visible.length : null;
@@ -360,9 +362,9 @@ export function MyResults() {
                             {sn(a.subject_name)} · {f.dateTime(a.completed_at)}
                           </div>
                         </div>
-                        {a.show_result ? <PctBadge value={a.percentage} /> : <Badge>{t('student.resultHidden')}</Badge>}
+                        {a.pending_review ? <Badge tone="orange">{t('essay.pending')}</Badge> : a.show_result ? <PctBadge value={a.percentage} /> : <Badge>{t('student.resultHidden')}</Badge>}
                       </div>
-                      {a.show_result ? (
+                      {a.show_result && !a.pending_review ? (
                         <div className="row wrap small muted mt" style={{ gap: 16 }}>
                           <span>
                             {t('result.score')}: <b className="bold" style={{ color: 'var(--text)' }}>{a.score} / {a.max_score}</b>
@@ -460,7 +462,7 @@ export function History() {
                             <td className="nowrap">{f.dateTime(a.completed_at)}</td>
                             <td>{f.duration(a.duration_sec)}</td>
                             <td>{a.score != null ? `${a.score} / ${a.max_score}` : '—'}</td>
-                            <td>{a.show_result ? <PctBadge value={a.percentage} /> : <Badge>{t('student.resultHidden')}</Badge>}</td>
+                            <td>{a.pending_review ? <Badge tone="orange">{t('essay.pending')}</Badge> : a.show_result ? <PctBadge value={a.percentage} /> : <Badge>{t('student.resultHidden')}</Badge>}</td>
                             <td>
                               {a.status === 'in_progress' ? (
                                 <Badge tone="purple">{t('student.inProgress')}</Badge>

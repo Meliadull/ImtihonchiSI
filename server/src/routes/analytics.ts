@@ -155,7 +155,7 @@ analyticsRouter.get('/tests/:id', staffOnly, (req, res) => {
       correct_pct: pct(correct),
       wrong_pct: pct(wrong),
       skipped_pct: pct(skipped),
-      options: q.type === 'short_text' ? [] : optionCounts,
+      options: q.type === 'short_text' || q.type === 'essay' ? [] : optionCounts,
       text_answers:
         q.type === 'short_text'
           ? Object.entries(

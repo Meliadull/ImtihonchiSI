@@ -25,7 +25,7 @@ declare global {
   }
 }
 
-export type QuestionType = 'single' | 'multiple' | 'yes_no' | 'true_false' | 'short_text';
-export const QUESTION_TYPES: QuestionType[] = ['single', 'multiple', 'yes_no', 'true_false', 'short_text'];
+export type QuestionType = 'single' | 'multiple' | 'yes_no' | 'true_false' | 'short_text' | 'essay';
+export const QUESTION_TYPES: QuestionType[] = ['single', 'multiple', 'yes_no', 'true_false', 'short_text', 'essay'];
 
 export type TestStatus = 'draft' | 'published' | 'completed' | 'archived';

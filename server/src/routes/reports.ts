@@ -13,7 +13,7 @@ reportsRouter.use(requireAuth, requireRole('teacher', 'admin', 'auditor'));
 
 const RESULT_SELECT = `SELECT at.id, at.user_id, u.first_name, u.last_name, t.id AS test_id, t.title, s.name AS subject_name,
   at.score, at.max_score, at.percentage, at.correct_count, at.wrong_count, at.skipped_count, at.passed,
-  at.duration_sec, at.completed_at, at.finish_reason,
+  at.duration_sec, at.completed_at, at.finish_reason, at.pending_review,
   COALESCE(g.name, (SELECT GROUP_CONCAT(g2.name, ', ') FROM group_students gs2 JOIN study_groups g2 ON g2.id = gs2.group_id WHERE gs2.user_id = at.user_id)) AS group_name`;
 
 resultsRouter.get('/', (req, res) => {

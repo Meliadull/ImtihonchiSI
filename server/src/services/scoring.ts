@@ -27,7 +27,7 @@ export function normalizeText(s: string): string {
 export function isAnswered(type: QuestionType, answer: unknown): boolean {
   if (answer === null || answer === undefined) return false;
   if (type === 'multiple') return Array.isArray(answer) && answer.length > 0;
-  if (type === 'short_text') return typeof answer === 'string' && answer.trim().length > 0;
+  if (type === 'short_text' || type === 'essay') return typeof answer === 'string' && answer.trim().length > 0;
   return typeof answer === 'number';
 }
 
@@ -40,6 +40,9 @@ export function isAnswered(type: QuestionType, answer: unknown): boolean {
 export function scoreAnswer(q: ScoredQuestion, answer: unknown, mode: 'strict' | 'partial'): AnswerScore {
   if (!isAnswered(q.type, answer)) return { answered: false, isCorrect: false, score: 0 };
   const correctIds = new Set(q.options.filter((o) => o.is_correct).map((o) => o.id));
+
+  // An essay is graded by the teacher later; until then it scores nothing.
+  if (q.type === 'essay') return { answered: true, isCorrect: false, score: 0 };
 
   if (q.type === 'short_text') {
     const given = normalizeText(String(answer));

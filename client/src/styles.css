@@ -671,3 +671,19 @@ kbd { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, C
 .pw-eye:disabled { opacity: .4; cursor: default; }
 .pw-eye svg { width: 18px; height: 18px; }
 .pw-wrap input::-ms-reveal { display: none; }
+
+/* Essays */
+.nav-count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--orange); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
+.essay-box { display: flex; flex-direction: column; gap: 10px; }
+.essay-area { min-height: 320px; resize: vertical; font-size: 16px; line-height: 1.6; padding: 14px 16px; height: auto; font-family: inherit; }
+.essay-count { color: var(--muted); font-weight: 600; }
+.essay-count.ok { color: var(--green); }
+.essay-count.bad { color: var(--red); }
+.essay-rubric { background: var(--surface-2); border-radius: 10px; padding: 10px 14px; margin-top: 10px; }
+.essay-rubric ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.essay-rubric li { display: flex; flex-wrap: wrap; gap: 8px; font-size: 14px; }
+.essay-crit-comment { flex-basis: 100%; font-size: 13px; color: var(--muted); padding-left: 10px; border-left: 2px solid var(--border); }
+.essay-text { white-space: pre-wrap; line-height: 1.65; background: var(--surface-2); border-radius: 10px; padding: 14px 16px; max-height: 560px; overflow: auto; overflow-wrap: anywhere; }
+.essay-grade { border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.essay-crit { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.essay-settings .field { margin: 0; }

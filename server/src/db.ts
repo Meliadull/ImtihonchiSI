@@ -434,6 +434,39 @@ export function migrate() {
       PRAGMA user_version = 11;
     `);
   }
+  if (user_version < 12) {
+    // Essays: a new question type (with word limits and grading criteria) graded by the teacher.
+    // SQLite cannot change a CHECK constraint, so the questions table is rebuilt from its own definition.
+    const ddl = get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'questions'")!.sql;
+    const next = ddl
+      .replace("'true_false','short_text')", "'true_false','short_text','essay')")
+      .replace(/CREATE TABLE "?questions"?/, 'CREATE TABLE questions_new');
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      db.exec('BEGIN');
+      db.exec(next);
+      db.exec('INSERT INTO questions_new SELECT * FROM questions');
+      db.exec('DROP TABLE questions');
+      db.exec('ALTER TABLE questions_new RENAME TO questions');
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_questions_test ON questions(test_id);
+        ALTER TABLE questions ADD COLUMN min_words INTEGER;
+        ALTER TABLE questions ADD COLUMN max_words INTEGER;
+        ALTER TABLE questions ADD COLUMN rubric TEXT;
+        ALTER TABLE student_answers ADD COLUMN feedback TEXT;
+        ALTER TABLE student_answers ADD COLUMN graded_by INTEGER REFERENCES users(id);
+        ALTER TABLE student_answers ADD COLUMN graded_at TEXT;
+        ALTER TABLE attempts ADD COLUMN pending_review INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 12;
+      `);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     run('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', key, value);
   }

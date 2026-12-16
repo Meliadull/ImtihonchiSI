@@ -25,6 +25,7 @@ import {
   UserCog,
   Users,
   ShieldBan,
+  PenLine,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -42,6 +43,8 @@ interface NavItem {
   key: string;
   icon: ReactNode;
   end?: boolean;
+  /** Shows the number of essays waiting for grading. */
+  reviews?: boolean;
 }
 
 const I = {
@@ -64,6 +67,7 @@ const I = {
   bell: <Bell />,
   profile: <UserIcon />,
   restrictions: <ShieldBan />,
+  reviews: <PenLine />,
 };
 
 export const NAV: Record<Role, NavItem[]> = {
@@ -81,6 +85,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/app', key: 'nav.dashboard', icon: I.dash, end: true },
     { to: '/app/my-class', key: 'nav.myClass', icon: <School /> },
     { to: '/app/tests', key: 'nav.tests', icon: I.tests },
+    { to: '/app/reviews', key: 'nav.reviews', icon: I.reviews, reviews: true },
     { to: '/app/samples', key: 'nav.samples', icon: <Library /> },
     { to: '/app/practice-requests', key: 'nav.practiceRequests', icon: <MailQuestion /> },
     { to: '/app/questions', key: 'nav.questions', icon: I.questions },
@@ -105,6 +110,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/app/practice-requests', key: 'nav.practiceRequests', icon: <MailQuestion /> },
     { to: '/app/assignments', key: 'nav.assignments', icon: I.schedule },
     { to: '/app/results', key: 'nav.results', icon: I.results },
+    { to: '/app/reviews', key: 'nav.reviews', icon: I.reviews, reviews: true },
     { to: '/app/analytics', key: 'nav.systemAnalytics', icon: I.analytics },
     { to: '/app/reports', key: 'nav.reports', icon: I.reports },
     { to: '/app/audit', key: 'nav.audit', icon: I.audit },
@@ -117,6 +123,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/app/samples', key: 'nav.samples', icon: <Library /> },
     { to: '/app/practice-requests', key: 'nav.practiceRequests', icon: <MailQuestion /> },
     { to: '/app/results', key: 'nav.results', icon: I.results },
+    { to: '/app/reviews', key: 'nav.reviews', icon: I.reviews, reviews: true },
     { to: '/app/analytics', key: 'nav.analytics', icon: I.analytics },
     { to: '/app/reports', key: 'nav.reports', icon: I.reports },
     { to: '/app/audit', key: 'nav.audit', icon: I.audit },
@@ -253,6 +260,13 @@ export function Layout() {
   useEffect(() => setOpen(false), [loc.pathname]);
   const items = NAV[me.role];
   const isStudent = me.role === 'student';
+  const [pendingReviews, setPendingReviews] = useState(0);
+  useEffect(() => {
+    if (isStudent) return;
+    api<{ pending: number }>('/reviews/count')
+      .then((r) => setPendingReviews(r.pending))
+      .catch(() => null);
+  }, [isStudent, loc.pathname, unread]);
 
   return (
     <div className={`app ${isStudent ? 'has-bottom-nav' : ''}`}>
@@ -264,6 +278,7 @@ export function Layout() {
             <NavLink key={i.to} to={i.to} end={i.end}>
               {i.icon}
               {t(i.key)}
+              {i.reviews && pendingReviews > 0 && <span className="nav-count">{pendingReviews > 99 ? '99+' : pendingReviews}</span>}
             </NavLink>
           ))}
         </nav>

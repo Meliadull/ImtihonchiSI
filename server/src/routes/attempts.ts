@@ -50,6 +50,13 @@ function faceRequired(a: AttemptRow, isSample: boolean) {
 }
 const faceVerified = (a: AttemptRow) => !!a.face_verified_at;
 
+/** Time limit of an attempt that starts now: the test duration, but never past the end of the assignment. */
+function attemptDeadline(asg: { duration_min: number | null; ends_at: string }, test: { duration_min: number | null }) {
+  const duration = asg.duration_min ?? test.duration_min;
+  const byDuration = duration ? Date.now() + duration * 60_000 : Infinity;
+  return new Date(Math.min(byDuration, Date.parse(asg.ends_at))).toISOString();
+}
+
 function assertFaceOk(a: AttemptRow) {
   const test = loadTest(a.test_id);
   if (faceRequired(a, !!test.is_sample) && !faceVerified(a)) throw forbidden('face_verification_required');
@@ -85,9 +92,11 @@ attemptsRouter.post('/', requireRole('student'), (req, res) => {
     if (test.shuffle_options) {
       for (const q of questions) if (q.type === 'single' || q.type === 'multiple') optionOrder[q.id] = shuffle(q.options.map((o) => o.id));
     }
-    const duration = asg.duration_min ?? test.duration_min;
-    const byDuration = duration ? Date.now() + duration * 60_000 : Infinity;
-    const deadline = new Date(Math.min(byDuration, Date.parse(asg.ends_at))).toISOString();
+    // With the identity check on, the clock starts only once the face is confirmed (see verify-face);
+    // until then only the end of the assignment window applies.
+    const rules = test.is_sample ? null : currentRules();
+    const faceFirst = !test.is_sample && getSetting('face_login_enabled') === '1' && rules?.face_verify === 'block';
+    const deadline = faceFirst ? asg.ends_at : attemptDeadline(asg, test);
     const { id } = run(
       `INSERT INTO attempts (assignment_id, test_id, user_id, status, started_at, deadline_at, question_order, option_order, ip, proctor_rules)
        VALUES (?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, ?)`,
@@ -100,7 +109,7 @@ attemptsRouter.post('/', requireRole('student'), (req, res) => {
       JSON.stringify(optionOrder),
       req.ip ?? null,
       // Practice is not proctored; real tests keep the restrictions in force when they start.
-      test.is_sample ? null : JSON.stringify(currentRules()),
+      rules ? JSON.stringify(rules) : null,
     );
     return { id, resumed: false, testId: test.id, attemptNo: used + 1 };
   });
@@ -138,7 +147,8 @@ attemptsRouter.get('/:id', (req, res) => {
         image_url: q.image_url,
         score: q.score,
         // Correctness is never sent while the attempt is running; short-text accepted answers are hidden entirely.
-        options: q.type === 'short_text' ? [] : opts.map((o) => ({ id: o.id, text: o.text, text_ru: o.text_ru, image_url: o.image_url })),
+        options: q.type === 'short_text' || q.type === 'essay' ? [] : opts.map((o) => ({ id: o.id, text: o.text, text_ru: o.text_ru, image_url: o.image_url })),
+        ...(q.type === 'essay' ? { min_words: q.min_words, max_words: q.max_words, rubric: q.rubric } : {}),
       };
     });
   const answers = Object.fromEntries(
@@ -160,6 +170,8 @@ attemptsRouter.get('/:id', (req, res) => {
     warning_detail: a.warning_detail ?? null,
     face_required: faceReq,
     face_verified: faceVerified(a),
+    /** Minutes the test lasts once the face is confirmed (the clock is not running yet). */
+    duration_min: locked ? (get<{ duration_min: number | null }>('SELECT duration_min FROM assignments WHERE id = ?', a.assignment_id)!.duration_min ?? test.duration_min) : undefined,
     has_face: faceReq ? hasFace(me.id) : undefined,
     test: { id: test.id, title: test.title, title_ru: test.title_ru, subject: subject.name, instruction: test.instruction, topic: test.topic, topic_ru: test.topic_ru },
     questions: ordered,
@@ -169,7 +181,7 @@ attemptsRouter.get('/:id', (req, res) => {
 
 const answerBody = z.object({
   questionId: z.number().int().positive(),
-  answer: z.union([z.number().int(), z.array(z.number().int()).max(20), z.string().max(1000), z.null()]),
+  answer: z.union([z.number().int(), z.array(z.number().int()).max(20), z.string().max(20000), z.null()]),
   flagged: z.boolean().optional(),
 });
 
@@ -255,7 +267,10 @@ attemptsRouter.post('/:id/verify-face', faceLimiter, async (req, res) => {
     });
     throw new HttpError(422, 'face_mismatch');
   }
-  run('UPDATE attempts SET face_verified_at = ? WHERE id = ?', now(), a.id);
+  // The test time starts now, not when the attempt was opened.
+  const asg = get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', a.assignment_id)!;
+  const t = now();
+  run('UPDATE attempts SET face_verified_at = ?, started_at = ?, deadline_at = ? WHERE id = ?', t, t, attemptDeadline(asg, test), a.id);
   audit(req, 'attempt.face_verified', { entityType: 'attempt', entityId: a.id, metadata: meta });
   res.json({ verified: true });
 });
@@ -341,6 +356,9 @@ attemptsRouter.get('/:id/result', (req, res) => {
     assignment_id: asg.id,
     can_open_test: !test.is_sample && (me.role === 'admin' || me.role === 'auditor' || test.teacher_id === me.id),
     is_practice: !!test.is_sample,
+    pending_review: !!a.pending_review,
+    // The student always sees their own essays with the teacher's comments once they are graded.
+    essays: essaysOf(a, test.id, staff || !a.pending_review),
   };
   if (!showResult) return res.json(base);
 
@@ -353,6 +371,7 @@ attemptsRouter.get('/:id/result', (req, res) => {
     skipped_count: a.skipped_count,
     passed: !!a.passed,
   };
+  if (a.pending_review && !staff) return res.json({ ...base, ...summary, percentage: null, passed: null });
   if (!showAnswers) return res.json({ ...base, ...summary });
 
   const answers = new Map(
@@ -384,6 +403,37 @@ attemptsRouter.get('/:id/result', (req, res) => {
     });
   res.json({ ...base, ...summary, review });
 });
+
+/** The written essays of an attempt; scores and comments are included only once grading may be shown. */
+function essaysOf(a: AttemptRow, testId: number, withGrades: boolean) {
+  const qs = loadQuestions(testId).filter((q) => q.type === 'essay');
+  if (!qs.length) return [];
+  const rows = new Map(
+    all<{ question_id: number; answer: string | null; score: number | null; feedback: string | null; graded_at: string | null }>(
+      'SELECT question_id, answer, score, feedback, graded_at FROM student_answers WHERE attempt_id = ?',
+      a.id,
+    ).map((r) => [r.question_id, r]),
+  );
+  const order = JSON.parse(a.question_order) as number[];
+  return qs
+    .sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id))
+    .map((q) => {
+      const r = rows.get(q.id);
+      const fb = withGrades && r?.feedback ? JSON.parse(r.feedback) : null;
+      return {
+        id: q.id,
+        text: q.text,
+        text_ru: q.text_ru,
+        max_score: q.score,
+        rubric: q.rubric,
+        answer: r?.answer ? JSON.parse(r.answer) : null,
+        graded: !!r?.graded_at,
+        score: withGrades && r?.graded_at ? r.score : null,
+        comment: fb?.comment ?? null,
+        criteria: fb?.criteria ?? null,
+      };
+    });
+}
 
 /** Administrative score correction (recorded in the audit log). */
 attemptsRouter.patch('/:id/score', requireRole('admin'), (req, res) => {
@@ -437,19 +487,19 @@ studentRouter.get('/dashboard', (req, res) => {
     `SELECT COUNT(*) AS completed, ROUND(AVG(at.percentage), 1) AS avg_percentage, MAX(at.percentage) AS best_percentage,
        ROUND(AVG(at.duration_sec)) AS avg_duration_sec
      FROM attempts at JOIN assignments asg ON asg.id = at.assignment_id
-     WHERE at.user_id = ? AND at.status = 'completed' AND asg.show_result = 1 AND at.test_id NOT IN (SELECT id FROM tests WHERE is_sample = 1)`,
+     WHERE at.user_id = ? AND at.status = 'completed' AND asg.show_result = 1 AND at.pending_review = 0 AND at.test_id NOT IN (SELECT id FROM tests WHERE is_sample = 1)`,
     me.id,
   );
   const recent = all(
-    `SELECT at.id, at.percentage, at.score, at.max_score, at.completed_at, at.passed, t.title, t.title_ru, s.name AS subject_name, asg.show_result
+    `SELECT at.id, at.percentage, at.score, at.max_score, at.completed_at, at.passed, at.pending_review, t.title, t.title_ru, s.name AS subject_name, asg.show_result
      FROM attempts at JOIN tests t ON t.id = at.test_id JOIN subjects s ON s.id = t.subject_id JOIN assignments asg ON asg.id = at.assignment_id
      WHERE at.user_id = ? AND at.status = 'completed' AND t.is_sample = 0 ORDER BY at.completed_at DESC LIMIT 5`,
     me.id,
-  ).map((r: any) => (r.show_result ? r : { ...r, percentage: null, score: null, passed: null }));
+  ).map((r: any) => (r.show_result && !r.pending_review ? r : { ...r, percentage: null, score: null, passed: null }));
   const dynamics = all(
     `SELECT substr(at.completed_at, 1, 10) AS date, ROUND(AVG(at.percentage), 1) AS value
      FROM attempts at JOIN assignments asg ON asg.id = at.assignment_id
-     WHERE at.user_id = ? AND at.status = 'completed' AND asg.show_result = 1 AND at.test_id NOT IN (SELECT id FROM tests WHERE is_sample = 1) GROUP BY 1 ORDER BY 1 LIMIT 60`,
+     WHERE at.user_id = ? AND at.status = 'completed' AND asg.show_result = 1 AND at.pending_review = 0 AND at.test_id NOT IN (SELECT id FROM tests WHERE is_sample = 1) GROUP BY 1 ORDER BY 1 LIMIT 60`,
     me.id,
   );
   res.json({
@@ -465,7 +515,7 @@ studentRouter.get('/attempts', (req, res) => {
   const me = user(req);
   const rows = all<any>(
     `SELECT at.id, at.status, at.started_at, at.completed_at, at.duration_sec, at.score, at.max_score, at.percentage,
-       at.correct_count, at.wrong_count, at.skipped_count, at.passed, at.finish_reason, at.violation, at.assignment_id,
+       at.correct_count, at.wrong_count, at.skipped_count, at.passed, at.finish_reason, at.violation, at.assignment_id, at.pending_review,
        t.title, t.title_ru, t.id AS test_id, s.name AS subject_name, asg.show_result
      FROM attempts at JOIN tests t ON t.id = at.test_id JOIN subjects s ON s.id = t.subject_id JOIN assignments asg ON asg.id = at.assignment_id
      WHERE at.user_id = ? AND t.is_sample = 0 ORDER BY at.started_at DESC`,
@@ -476,6 +526,8 @@ studentRouter.get('/attempts', (req, res) => {
       r.show_result
         ? r
         : { ...r, score: null, percentage: null, correct_count: null, wrong_count: null, skipped_count: null, passed: null },
+    ).map((r) =>
+      r.pending_review ? { ...r, score: null, percentage: null, passed: null } : r,
     ),
   );
 });

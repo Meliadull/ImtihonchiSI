@@ -1,5 +1,5 @@
 export type Role = 'student' | 'teacher' | 'admin' | 'auditor';
-export type QuestionType = 'single' | 'multiple' | 'yes_no' | 'true_false' | 'short_text';
+export type QuestionType = 'single' | 'multiple' | 'yes_no' | 'true_false' | 'short_text' | 'essay';
 export type TestStatus = 'draft' | 'published' | 'completed' | 'archived';
 
 export interface User {
@@ -43,6 +43,10 @@ export interface Question {
   score: number;
   position?: number;
   options: Option[];
+  /** Essay only. */
+  min_words?: number | null;
+  max_words?: number | null;
+  rubric?: { name: string; max: number }[] | null;
 }
 
 export interface Subject {

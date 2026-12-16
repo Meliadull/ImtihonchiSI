@@ -389,6 +389,9 @@ describe('taking a test', () => {
     assert.equal(locked.face_verified, false);
     assert.equal(locked.has_face, false);
     assert.equal(locked.questions.length, 0, 'questions stay hidden');
+    // The test time does not run during the identity check.
+    assert.equal(locked.deadline_at, target.ends_at, 'only the assignment window applies before the face check');
+    assert.ok(locked.duration_min > 0);
     // No Face ID on the account yet.
     const none = await call('POST', `/attempts/${id}/verify-face`, { cookie: s, body: { challengeId: await challenge(), frames: frames('alice') } });
     assert.equal(none.status, 409);
@@ -411,6 +414,10 @@ describe('taking a test', () => {
     assert.equal(early.data.error, 'face_verification_required');
     const ok = await call('POST', `/attempts/${id}/verify-face`, { cookie: s, body: { challengeId: await challenge(), frames: frames('alice') } });
     assert.equal(ok.status, 200);
+    const started = (await call('GET', `/attempts/${id}`, { cookie: s })).data;
+    const left = Date.parse(started.deadline_at) - Date.now();
+    assert.ok(left > (locked.duration_min - 1) * 60_000 && left <= locked.duration_min * 60_000, 'the clock starts after the face check');
+    assert.ok(started.started_at > locked.started_at || started.started_at === locked.started_at);
     assert.equal(ok.data.verified, true);
     const open = (await call('GET', `/attempts/${id}`, { cookie: s })).data;
     assert.equal(open.face_verified, true);
@@ -638,5 +645,111 @@ describe('sample bank', () => {
       body: { questions: [{ ...questions[0], options: [{ text: 'x', imageUrl: 'https://evil.example/a.png', isCorrect: true }, { text: 'y', isCorrect: false }] }] },
     });
     assert.equal(bad.status, 400);
+  });
+});
+
+describe('essays', () => {
+  it('a student writes an essay, the result waits for the teacher, the teacher grades by criteria and the student sees the comments', async () => {
+    const admin = await login('admin');
+    const prev = (await call('GET', '/proctoring', { cookie: admin })).data.rules.face_verify;
+    await call('PUT', '/proctoring', { cookie: admin, body: { rules: { face_verify: 'off' } } });
+    const t = await login('teacher');
+    const s = await login('student');
+    const me = (await call('GET', '/auth/me', { cookie: s })).data.user;
+    const mine = (await call('GET', '/subjects?mine=1', { cookie: t })).data as any[];
+    const created = await call('POST', '/tests', { cookie: t, body: { title: 'Essay test', subjectId: mine[0].id } });
+    assert.equal(created.status, 201);
+    const testId = created.data.id;
+    const essay = {
+      type: 'essay',
+      text: 'Describe your city',
+      score: 1,
+      minWords: 3,
+      maxWords: 50,
+      rubric: [{ name: 'Content', max: 6 }, { name: 'Grammar', max: 4 }],
+    };
+    const single = { type: 'single', text: '2+2', score: 2, options: [{ text: '4', isCorrect: true }, { text: '5', isCorrect: false }] };
+    const badRange = await call('PUT', `/tests/${testId}/questions`, { cookie: t, body: { questions: [{ ...essay, minWords: 60 }] } });
+    assert.equal(badRange.status, 400);
+    const saved = await call('PUT', `/tests/${testId}/questions`, { cookie: t, body: { questions: [single, essay] } });
+    assert.equal(saved.status, 200);
+    const eq = saved.data.questions.find((q: any) => q.type === 'essay');
+    assert.equal(eq.score, 10, 'essay score is the sum of its criteria');
+    assert.equal(eq.min_words, 3);
+    assert.equal((await call('POST', `/tests/${testId}/status`, { cookie: t, body: { status: 'published' } })).status, 200);
+    const now = Date.now();
+    const asg = await call('POST', '/assignments', {
+      cookie: t,
+      body: {
+        testId, groupIds: [], userIds: [me.id], startsAt: new Date(now - 1000).toISOString(), endsAt: new Date(now + 86400_000).toISOString(),
+        durationMin: 30, attemptsLimit: 1, passScore: 50, showResult: true, showAnswers: false,
+      },
+    });
+    assert.equal(asg.status, 201, JSON.stringify(asg.data));
+    const assignmentId = asg.data.ids?.[0] ?? asg.data.id;
+    const start = await call('POST', '/attempts', { cookie: s, body: { assignmentId } });
+    assert.equal(start.status, 201, JSON.stringify(start.data));
+    const id = start.data.id;
+    const att = (await call('GET', `/attempts/${id}`, { cookie: s })).data;
+    const q1 = att.questions.find((q: any) => q.type === 'single');
+    const q2 = att.questions.find((q: any) => q.type === 'essay');
+    assert.deepEqual(q2.options, []);
+    assert.equal(q2.max_words, 50);
+    assert.equal(q2.rubric.length, 2);
+    const text = 'My city is green and calm. '.repeat(60);
+    assert.ok(text.length > 1000);
+    const answers = [
+      { questionId: q1.id, answer: q1.options.find((o: any) => o.text === '4').id },
+      { questionId: q2.id, answer: text },
+    ];
+    assert.equal((await call('PUT', `/attempts/${id}/answers`, { cookie: s, body: { answers } })).status, 200);
+    assert.equal((await call('POST', `/attempts/${id}/finish`, { cookie: s, body: {} })).status, 200);
+
+    const pending = (await call('GET', `/attempts/${id}/result`, { cookie: s })).data;
+    assert.equal(pending.pending_review, true);
+    assert.equal(pending.percentage, null);
+    assert.equal(pending.essays[0].answer, text);
+    assert.equal(pending.essays[0].score, null);
+    const hist = ((await call('GET', '/student/attempts', { cookie: s })).data as any[]).find((h) => h.id === id);
+    assert.equal(hist.pending_review, 1);
+    assert.equal(hist.percentage, null);
+
+    // The teacher's queue.
+    assert.ok((await call('GET', '/reviews/count', { cookie: t })).data.pending >= 1);
+    const queue = (await call('GET', '/reviews?status=pending', { cookie: t })).data as any[];
+    assert.ok(queue.some((r) => r.id === id));
+    assert.equal((await call('GET', '/reviews', { cookie: s })).status, 403);
+    const notifs = (await call('GET', '/notifications', { cookie: t })).data;
+    assert.ok(JSON.stringify(notifs).includes('essay_review'));
+    const detail = (await call('GET', `/reviews/${id}`, { cookie: t })).data;
+    assert.equal(detail.can_grade, true);
+    assert.equal(detail.essays[0].answer, text);
+    // The auditor sees it but cannot grade.
+    assert.equal((await call('PUT', `/reviews/${id}/${q2.id}`, { cookie: await login('auditor'), body: { criteria: [{ score: 1 }, { score: 1 }], comment: '' } })).status, 403);
+    const tooMuch = await call('PUT', `/reviews/${id}/${q2.id}`, { cookie: t, body: { criteria: [{ score: 7 }, { score: 1 }], comment: '' } });
+    assert.equal(tooMuch.status, 400);
+    assert.equal(tooMuch.data.error, 'score_exceeds_max');
+    const missing = await call('PUT', `/reviews/${id}/${q2.id}`, { cookie: t, body: { criteria: [{ score: 1 }], comment: '' } });
+    assert.equal(missing.data.error, 'essay_criteria_required');
+    const graded = await call('PUT', `/reviews/${id}/${q2.id}`, {
+      cookie: t,
+      body: { criteria: [{ score: 5, comment: 'Good ideas' }, { score: 3 }], comment: 'Well done, watch repetition.' },
+    });
+    assert.equal(graded.status, 200, JSON.stringify(graded.data));
+
+    const res = (await call('GET', `/attempts/${id}/result`, { cookie: s })).data;
+    assert.equal(res.pending_review, false);
+    assert.equal(res.score, 10);
+    assert.equal(res.max_score, 12);
+    assert.equal(res.percentage, 83.3);
+    assert.equal(res.passed, true);
+    assert.equal(res.essays[0].score, 8);
+    assert.equal(res.essays[0].comment, 'Well done, watch repetition.');
+    assert.equal(res.essays[0].criteria[0].comment, 'Good ideas');
+    const sn = (await call('GET', '/notifications', { cookie: s })).data;
+    assert.ok(JSON.stringify(sn).includes('essay_graded'));
+    assert.ok(!((await call('GET', '/reviews?status=pending', { cookie: t })).data as any[]).some((r) => r.id === id));
+    assert.ok(((await call('GET', '/reviews?status=graded', { cookie: t })).data as any[]).some((r) => r.id === id));
+    await call('PUT', '/proctoring', { cookie: admin, body: { rules: { face_verify: prev } } });
   });
 });

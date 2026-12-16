@@ -18,6 +18,7 @@ import { Profile } from './pages/Profile';
 import { Questions } from './pages/Questions';
 import { Reports } from './pages/Reports';
 import { Results } from './pages/Results';
+import { ReviewGrade, Reviews } from './pages/Reviews';
 import { History, MyResults, MyTests, StudentDashboard } from './pages/student';
 import { StudentCard, Students } from './pages/students';
 import { Practice, PracticeRequests } from './pages/Practice';
@@ -86,6 +87,8 @@ export function App() {
         <Route path="tests/new" element={<Only roles={EDITORS}><TestBuilder /></Only>} />
         <Route path="tests/:id/edit" element={<Only roles={EDITORS}><TestBuilder /></Only>} />
         <Route path="tests/:id" element={<Only roles={STAFF}><TestDetail /></Only>} />
+        <Route path="reviews" element={<Only roles={STAFF}><Reviews /></Only>} />
+        <Route path="reviews/:id" element={<Only roles={STAFF}><ReviewGrade /></Only>} />
         <Route path="samples" element={<Only roles={STAFF}><Samples /></Only>} />
         <Route path="practice" element={<Only roles={['student']}><Practice /></Only>} />
         <Route path="practice-requests" element={<Only roles={STAFF}><PracticeRequests /></Only>} />

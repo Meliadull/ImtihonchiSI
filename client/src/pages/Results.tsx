@@ -107,7 +107,11 @@ export function Results() {
                             <td>{f.duration(r.duration_sec)}</td>
                             <td className="nowrap">{f.dateTime(r.completed_at)}</td>
                             <td>
-                              <Badge tone={r.passed ? 'green' : 'red'}>{r.passed ? t('result.passed') : t('result.failed')}</Badge>
+                              {r.pending_review ? (
+                                <Badge tone="orange">{t('essay.pending')}</Badge>
+                              ) : (
+                                <Badge tone={r.passed ? 'green' : 'red'}>{r.passed ? t('result.passed') : t('result.failed')}</Badge>
+                              )}
                             </td>
                           </tr>
                         ))}

@@ -46,6 +46,7 @@ export interface AttemptRow {
   warned_at?: string | null;
   face_verified_at?: string | null;
   face_failures?: number;
+  pending_review?: number;
   proctor_rules?: string | null;
   question_order: string;
   option_order: string;
@@ -141,11 +142,15 @@ export function finalizeAttempt(attemptId: number, reason: FinishReason, violati
     let correct = 0;
     let wrong = 0;
     let skipped = 0;
+    let pending = 0;
     for (const q of questions) {
       max += q.score;
       const ans = answers.get(q.id) ?? null;
       const r = scoreAnswer(q, ans, test.multiple_scoring);
+      // A written essay waits for the teacher: neither right nor wrong yet.
+      const essay = q.type === 'essay' && r.answered;
       if (!r.answered) skipped++;
+      else if (essay) pending++;
       else if (r.isCorrect) correct++;
       else wrong++;
       score += r.score;
@@ -156,7 +161,7 @@ export function finalizeAttempt(attemptId: number, reason: FinishReason, violati
         at.id,
         q.id,
         isAnswered(q.type, ans) ? JSON.stringify(ans) : null,
-        r.answered ? (r.isCorrect ? 1 : 0) : null,
+        r.answered && !essay ? (r.isCorrect ? 1 : 0) : null,
         r.score,
         t,
       );
@@ -167,7 +172,8 @@ export function finalizeAttempt(attemptId: number, reason: FinishReason, violati
     const duration = Math.max(0, Math.round((Date.parse(completedAt) - Date.parse(at.started_at)) / 1000));
     run(
       `UPDATE attempts SET status = 'completed', completed_at = ?, score = ?, max_score = ?, percentage = ?,
-         correct_count = ?, wrong_count = ?, skipped_count = ?, duration_sec = ?, passed = ?, finish_reason = ?, violation = ?
+         correct_count = ?, wrong_count = ?, skipped_count = ?, duration_sec = ?, passed = ?, finish_reason = ?, violation = ?,
+         pending_review = ?
        WHERE id = ?`,
       completedAt,
       score,
@@ -180,13 +186,14 @@ export function finalizeAttempt(attemptId: number, reason: FinishReason, violati
       pct >= asg.pass_score,
       reason,
       violation ?? null,
+      pending > 0 ? 1 : 0,
       at.id,
     );
-    return { at, asg, test, pct };
+    return { at, asg, test, pct, pending };
   });
   if (!done) return false;
 
-  const { at, asg, test, pct } = done;
+  const { at, asg, test, pct, pending } = done;
   const student = get<{ id: number; first_name: string; last_name: string; role: string }>(
     'SELECT id, first_name, last_name, role FROM users WHERE id = ?',
     at.user_id,
@@ -200,12 +207,14 @@ export function finalizeAttempt(attemptId: number, reason: FinishReason, violati
   });
   // Practice on the sample bank is private to the student: no teacher notifications.
   if (test.is_sample) return true;
-  notify(
-    test.teacher_id,
-    reason === 'violation' ? 'attempt_violation' : 'attempt_completed',
-    { student: studentName, test: test.title, percentage: pct },
-    reason === 'violation' ? `/app/attempts/${at.id}/result` : `/app/tests/${at.test_id}`,
-  );
+  if (pending) notify(test.teacher_id, 'essay_review', { student: studentName, test: test.title, count: pending }, `/app/reviews/${at.id}`);
+  else
+    notify(
+      test.teacher_id,
+      reason === 'violation' ? 'attempt_violation' : 'attempt_completed',
+      { student: studentName, test: test.title, percentage: pct },
+      reason === 'violation' ? `/app/attempts/${at.id}/result` : `/app/tests/${at.test_id}`,
+    );
 
   if (asg.group_id) {
     const targeted = assignmentStudentIds(asg).length;
@@ -255,4 +264,50 @@ export function runPeriodicJobs() {
     }
     run('UPDATE assignments SET reminded_at = ? WHERE id = ?', t, a.id);
   }
+}
+
+/**
+ * After a teacher grades essays: totals, counts and the pass mark are worked out again from the saved answers.
+ * An essay counts as right when it earns at least half of its points. Returns whether essays are still waiting.
+ */
+export function recomputeAttempt(attemptId: number) {
+  const at = get<AttemptRow>('SELECT * FROM attempts WHERE id = ?', attemptId)!;
+  const asg = get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', at.assignment_id)!;
+  const questions = new Map(loadQuestions(at.test_id).map((q) => [q.id, q]));
+  const rows = all<{ question_id: number; answer: string | null; is_correct: number | null; score: number | null; graded_at: string | null }>(
+    'SELECT question_id, answer, is_correct, score, graded_at FROM student_answers WHERE attempt_id = ?',
+    at.id,
+  );
+  let score = 0;
+  let correct = 0;
+  let wrong = 0;
+  let pending = 0;
+  let answered = 0;
+  for (const r of rows) {
+    const q = questions.get(r.question_id);
+    if (!q || r.answer === null) continue;
+    answered++;
+    score += r.score ?? 0;
+    if (q.type === 'essay' && !r.graded_at) pending++;
+    else if (r.is_correct) correct++;
+    else wrong++;
+  }
+  let max = 0;
+  for (const q of questions.values()) max += q.score;
+  score = Math.round(score * 100) / 100;
+  const pct = max > 0 ? Math.round((score / max) * 1000) / 10 : 0;
+  run(
+    `UPDATE attempts SET score = ?, max_score = ?, percentage = ?, correct_count = ?, wrong_count = ?, skipped_count = ?,
+       passed = ?, pending_review = ? WHERE id = ?`,
+    score,
+    max,
+    pct,
+    correct,
+    wrong,
+    Math.max(0, questions.size - answered),
+    pct >= asg.pass_score,
+    pending > 0 ? 1 : 0,
+    at.id,
+  );
+  return { pending, percentage: pct, score, max };
 }

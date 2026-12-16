@@ -29,6 +29,14 @@ export const questionInput = z.object({
   explanationRu: ruText(5000),
   score: z.number().positive().max(100),
   options: z.array(optionInput).max(12).default([]),
+  /** Essay: word limits and the criteria the teacher grades by (the question's score is their sum). */
+  minWords: z.number().int().min(0).max(10000).nullable().optional(),
+  maxWords: z.number().int().min(1).max(10000).nullable().optional(),
+  rubric: z
+    .array(z.object({ name: z.string().trim().min(1).max(200), max: z.number().positive().max(100) }))
+    .max(10)
+    .nullable()
+    .optional(),
 });
 export type QuestionInput = z.infer<typeof questionInput>;
 
@@ -43,6 +51,16 @@ export function validateQuestion(q: QuestionInput): string[] {
     q.options = BOOL_TOKENS[q.type].map((text, i) => ({ text, isCorrect: i === correctIdx }));
     return errors;
   }
+  if (q.type === 'essay') {
+    q.options = [];
+    if (q.minWords && q.maxWords && q.minWords > q.maxWords) errors.push('essay_words_range');
+    if (q.rubric?.length) q.score = Math.round(q.rubric.reduce((s, c) => s + c.max, 0) * 100) / 100;
+    else q.rubric = null;
+    if (q.score > 100) errors.push('essay_score_too_big');
+    return errors;
+  }
+  q.minWords = q.maxWords = null;
+  q.rubric = null;
   if (q.type === 'short_text') q.options = q.options.map((o) => ({ ...o, imageUrl: null }));
   q.options = q.options.filter((o) => o.text.length > 0 || !!o.imageUrl);
   const correct = q.options.filter((o) => o.isCorrect).length;
@@ -89,7 +107,7 @@ export function replaceQuestions(testId: number, questions: QuestionInput[]) {
     run('DELETE FROM questions WHERE test_id = ?', testId);
     questions.forEach((q, i) => {
       const { id } = run(
-        'INSERT INTO questions (test_id, type, text, text_ru, image_url, explanation, explanation_ru, score, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO questions (test_id, type, text, text_ru, image_url, explanation, explanation_ru, score, position, min_words, max_words, rubric) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         testId,
         q.type,
         q.text,
@@ -99,6 +117,9 @@ export function replaceQuestions(testId: number, questions: QuestionInput[]) {
         q.explanationRu || null,
         q.score,
         i + 1,
+        q.minWords ?? null,
+        q.maxWords ?? null,
+        q.rubric?.length ? JSON.stringify(q.rubric) : null,
       );
       q.options.forEach((o, j) =>
         run(
@@ -126,6 +147,9 @@ export function questionsForCopy(testId: number): QuestionInput[] {
     explanationRu: q.explanation_ru,
     score: q.score,
     options: q.options.map((o) => ({ text: o.text, textRu: o.text_ru, imageUrl: o.image_url, isCorrect: !!o.is_correct })),
+    minWords: q.min_words,
+    maxWords: q.max_words,
+    rubric: q.rubric,
   }));
 }
 
@@ -150,11 +174,23 @@ export interface QuestionRow {
   explanation_ru: string | null;
   score: number;
   position: number;
+  /** Essay only. */
+  min_words: number | null;
+  max_words: number | null;
+  rubric: RubricItem[] | null;
   options: OptionRow[];
 }
 
+export interface RubricItem {
+  name: string;
+  max: number;
+}
+
 export function loadQuestions(testId: number): QuestionRow[] {
-  const qs = all<Omit<QuestionRow, 'options'>>('SELECT * FROM questions WHERE test_id = ? ORDER BY position', testId);
+  const qs = all<Omit<QuestionRow, 'options' | 'rubric'> & { rubric: string | null }>(
+    'SELECT * FROM questions WHERE test_id = ? ORDER BY position',
+    testId,
+  ).map((q) => ({ ...q, rubric: q.rubric ? (JSON.parse(q.rubric) as RubricItem[]) : null }));
   const opts = all<OptionRow>(
     `SELECT * FROM answer_options WHERE question_id IN (${inList(qs.map((q) => q.id))}) ORDER BY position`,
     ...qs.map((q) => q.id),

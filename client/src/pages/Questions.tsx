@@ -20,7 +20,7 @@ export function Questions() {
         <SubjectSelect value={subjectId} onChange={setSubjectId} />
         <Select value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">{t('questions.allTypes')}</option>
-          {['single', 'multiple', 'yes_no', 'true_false', 'short_text'].map((x) => (
+          {['single', 'multiple', 'yes_no', 'true_false', 'short_text', 'essay'].map((x) => (
             <option key={x} value={x}>
               {t(`qtype.${x}`)}
             </option>

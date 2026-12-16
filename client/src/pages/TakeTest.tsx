@@ -11,6 +11,7 @@ import { EVENT_RULES, KEY_RULES, matchClipboardKey, matchKey, needsCamera, type 
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import { CameraProctor } from '../components/CameraProctor';
 import { FaceVerifyStep } from '../components/FaceVerify';
+import { EssayInput } from '../components/Essay';
 import { loadFaceTracker } from '../faceTracker';
 import { useLoc, useSubjectName } from '../localize';
 import { ThemeToggle } from '../theme';
@@ -33,6 +34,8 @@ interface AttemptData {
   face_required?: boolean;
   face_verified?: boolean;
   has_face?: boolean;
+  /** Test length in minutes; sent while the clock waits for the face check. */
+  duration_min?: number | null;
   test: { id: number; title: string; subject: string; instruction: string; topic: string };
   questions: Question[];
   answers: Record<string, { answer: Answer; flagged: boolean }>;
@@ -485,7 +488,12 @@ export function TakeTest() {
           )}
           <div className="row between mt" style={{ flexWrap: 'wrap', marginTop: 20 }}>
             <span className="small muted">
-              <Timer size={14} /> {t('take.timeLeft')}: {timeText}
+              <Timer size={14} />{' '}
+              {data.face_required && !data.face_verified
+                ? data.duration_min
+                  ? t('take.face.timerWaits', { n: data.duration_min })
+                  : t('take.face.timerWaitsNoLimit')
+                : `${t('take.timeLeft')}: ${timeText}`}
             </span>
             <Button variant="primary" loading={cameraBusy} disabled={!!data.face_required && !data.face_verified} onClick={startProctored}>
               {t('take.proctor.start')}
@@ -586,7 +594,17 @@ export function TakeTest() {
             {t(`take.hint.${q.type}`)}
           </div>
 
-          {q.type === 'short_text' ? (
+          {q.type === 'essay' ? (
+            <EssayInput
+              key={q.id}
+              value={typeof value === 'string' ? value : ''}
+              onChange={(v) => setAnswer(q.id, v, true)}
+              onBlur={flush}
+              min={q.min_words}
+              max={q.max_words}
+              rubric={q.rubric}
+            />
+          ) : q.type === 'short_text' ? (
             <Input
               value={typeof value === 'string' ? value : ''}
               onChange={(e) => setAnswer(q.id, e.target.value, true)}
@@ -627,7 +645,7 @@ export function TakeTest() {
               <Button variant="ghost" onClick={() => toggleFlag(q.id)} style={flags[q.id] ? { color: '#d97706' } : undefined}>
                 <Bookmark /> {flags[q.id] ? t('take.unflag') : t('take.flag')}
               </Button>
-              {isAnswered(value) && (
+              {isAnswered(value) && q.type !== 'essay' && (
                 <Button variant="ghost" onClick={() => setAnswer(q.id, null)}>
                   {t('take.clear')}
                 </Button>

@@ -18,6 +18,7 @@ import { practiceRouter } from './routes/practice.js';
 import { groupsRouter, subjectsRouter } from './routes/groups.js';
 import { reportsRouter, resultsRouter } from './routes/reports.js';
 import { questionsRouter, testsRouter, uploadsRouter } from './routes/tests.js';
+import { reviewsRouter } from './routes/reviews.js';
 import { profileRouter, usersRouter } from './routes/users.js';
 import { runPeriodicJobs } from './services/attempts.js';
 import { runScheduledBackup } from './services/backup.js';
@@ -84,6 +85,7 @@ api.use('/admin', adminRouter);
 api.use('/proctoring', proctoringRouter);
 api.use('/face', faceRouter);
 api.use('/search', searchRouter);
+api.use('/reviews', reviewsRouter);
 api.use(() => {
   throw notFound();
 });
