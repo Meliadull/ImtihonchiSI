@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useApi } from '../api';
 import { useMe } from '../auth';
 import { DistributionDonut, TrendChart } from '../components/charts';
-import { TestStatusBadge, usePeriod } from '../components/common';
+import { Subj, TestStatusBadge, usePeriod } from '../components/common';
 import { Card, Empty, Loader, PageHead, PctBadge, Seg, Stat } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 
@@ -78,7 +78,7 @@ export function TeacherDashboard() {
                             <td className="bold">
                               <Link to={`/app/tests/${x.id}`}>{x.title}</Link>
                             </td>
-                            <td>{x.subject_name}</td>
+                            <td><Subj name={x.subject_name} /></td>
                             <td>{x.participants}</td>
                             <td>{x.avg_percentage != null ? <PctBadge value={x.avg_percentage} /> : '—'}</td>
                             <td>
@@ -104,7 +104,7 @@ export function TeacherDashboard() {
                         </div>
                         <div className="grow">
                           <div className="bold ellipsis">
-                            {a.subject_name} — {a.title}
+                            <Subj name={a.subject_name} /> — {a.title}
                           </div>
                           <div className="small muted">
                             {a.target} · {active ? t('student.until', { date: f.dateTime(a.ends_at) }) : f.dateTime(a.starts_at)}

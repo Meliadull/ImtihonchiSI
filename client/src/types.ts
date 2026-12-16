@@ -22,6 +22,7 @@ export interface AuthConfig {
   registrationEnabled: boolean;
   smsDevMode: boolean;
   minPasswordLength: number;
+  faceLoginEnabled?: boolean;
   defaultLanguage: string;
   demoAccounts: { role: string; login: string; name: string }[];
 }
@@ -29,6 +30,7 @@ export interface AuthConfig {
 export interface Option {
   id: number;
   text: string;
+  image_url?: string | null;
   is_correct?: number | boolean;
 }
 
@@ -46,6 +48,8 @@ export interface Question {
 export interface Subject {
   id: number;
   name: string;
+  name_uz?: string | null;
+  name_ru?: string | null;
   description: string;
   topics: string[];
   test_count: number;

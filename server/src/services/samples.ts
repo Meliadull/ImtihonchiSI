@@ -115,6 +115,43 @@ function ensureSubject(f: SampleFile): number {
 }
 
 /** Loads or refreshes the bank. Returns the number of sample tests created or updated. */
+/**
+ * Common school subjects that have no sample bank: give them both names so the interface can show
+ * the subject in the chosen language. Names an administrator set are never overwritten.
+ */
+const KNOWN_SUBJECTS: [uz: string, ru: string, ...aliases: string[]][] = [
+  ['Tarix', 'История'],
+  ['Algebra', 'Алгебра'],
+  ['Geometriya', 'Геометрия'],
+  ['Adabiyot', 'Литература'],
+  ['Ona tili', 'Родной язык'],
+  ["O'zbek tili", 'Узбекский язык'],
+  ['Nemis tili', 'Немецкий язык'],
+  ['Fransuz tili', 'Французский язык'],
+  ['Astronomiya', 'Астрономия'],
+  ['Iqtisodiyot', 'Экономика'],
+  ['Tarbiya', 'Воспитание'],
+  ['Jismoniy tarbiya', 'Физическая культура'],
+  ['Musiqa', 'Музыка'],
+  ["Tasviriy san'at", 'Изобразительное искусство'],
+  ['Texnologiya', 'Технология'],
+  ['Chizmachilik', 'Черчение'],
+  ['Chaqiruvgacha harbiy ta\'lim', 'Допризывная военная подготовка'],
+];
+
+export function fillKnownSubjectNames() {
+  for (const [uz, ru, ...aliases] of KNOWN_SUBJECTS) {
+    const names = [uz, ru, ...aliases].map((n) => n.toLowerCase());
+    run(
+      `UPDATE subjects SET name_uz = COALESCE(name_uz, ?), name_ru = COALESCE(name_ru, ?)
+       WHERE lower(name) IN (${names.map(() => '?').join(',')}) AND (name_uz IS NULL OR name_ru IS NULL)`,
+      uz,
+      ru,
+      ...names,
+    );
+  }
+}
+
 export function syncSamples(files: SampleFile[] = readSampleFiles()): number {
   if (!files.length) return 0;
   // Samples need an owner; on a database without an administrator the bank waits for the next start.

@@ -8,6 +8,7 @@ import { generateTempPassword, hashPassword, loadAuthUser, normalizePhone, revok
 import { forgetDemoPasswordCheck } from '../services/demo.js';
 import { notifyAdmins } from '../services/notify.js';
 import { saveImage } from '../services/uploads.js';
+import { hasFace } from '../services/face.js';
 import { ROLES, type Role } from '../types.js';
 
 export const usersRouter = Router();
@@ -198,7 +199,7 @@ usersRouter.get('/:id', (req, res) => {
     id,
   );
   const subjects = u.role === 'teacher' ? teacherSubjects(id) : [];
-  res.json({ ...u, groups, subjects });
+  res.json({ ...u, groups, subjects, has_face: hasFace(id) });
 });
 
 function teacherSubjects(userId: number) {
@@ -268,6 +269,8 @@ usersRouter.patch('/:id', requireRole('admin'), (req, res) => {
   const before = get<any>('SELECT first_name, last_name, phone, email FROM users WHERE id = ?', id);
   if (!before) throw notFound();
   if (!b.phone && !b.email) throw badRequest('phone_or_email_required');
+  if (b.phone && get('SELECT 1 FROM users WHERE phone = ? AND id != ?', b.phone, id)) throw conflict('phone_taken');
+  if (b.email && get('SELECT 1 FROM users WHERE LOWER(email) = LOWER(?) AND id != ?', b.email, id)) throw conflict('email_taken');
   run(
     'UPDATE users SET first_name = ?, last_name = ?, phone = ?, email = ?, updated_at = ? WHERE id = ?',
     b.firstName,

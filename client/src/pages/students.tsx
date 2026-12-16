@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { downloadUrl, useApi } from '../api';
 import { Bars, TrendChart } from '../components/charts';
-import { distinct, GroupSelect, matchesSearch, ResetFilters, ValueSelect } from '../components/common';
+import { distinct, GroupSelect, matchesSearch, ResetFilters, Subj, ValueSelect } from '../components/common';
 import { Avatar, Badge, Button, Card, Empty, Input, Loader, PageHead, Pager, PctBadge, Select, Stat, Tabs } from '../components/ui';
 import { useMe } from '../auth';
 import { useFormat, useI18n } from '../i18n';
@@ -185,7 +185,7 @@ export function StudentCard() {
                         <div className="grow">
                           <div className="bold">{w.topic}</div>
                           <div className="small muted">
-                            {w.subject_name} · {t('analytics.attemptsN', { n: w.attempts })}
+                            <Subj name={w.subject_name} /> · {t('analytics.attemptsN', { n: w.attempts })}
                           </div>
                         </div>
                         <PctBadge value={w.value} />
@@ -201,7 +201,7 @@ export function StudentCard() {
               {d.attempts.length > 0 && (
                 <div className="filters">
                   <Input className="search-input" placeholder={t('filters.searchTests')} value={search} onChange={(e) => setSearch(e.target.value)} />
-                  <ValueSelect value={subject} onChange={setSubject} options={distinct(d.attempts.map((a: any) => a.subject_name))} allLabel={t('filters.allSubjects')} />
+                  <ValueSelect value={subject} onChange={setSubject} options={distinct(d.attempts.map((a: any) => a.subject_name))} allLabel={t('filters.allSubjects')} subjects />
                   <Select value={outcome} onChange={(e) => setOutcome(e.target.value)} aria-label={t('common.result')}>
                     <option value="">{t('results.anyStatus')}</option>
                     <option value="passed">{t('result.passed')}</option>
@@ -238,7 +238,7 @@ export function StudentCard() {
                           .map((a: any) => (
                           <tr key={a.id} className="click" onClick={() => nav(`/app/attempts/${a.id}/result`)}>
                             <td className="bold">{a.title}</td>
-                            <td>{a.subject_name}</td>
+                            <td><Subj name={a.subject_name} /></td>
                             <td>
                               {a.score} / {a.max_score}
                             </td>

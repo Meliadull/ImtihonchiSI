@@ -325,6 +325,7 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   default_pass_score: '60',
   session_days: '30',
   show_rating: '1',
+  face_login_enabled: '1',
 };
 
 export function migrate() {
@@ -379,6 +380,58 @@ export function migrate() {
       CREATE INDEX idx_practice_requests_test ON practice_requests(test_id, status);
       CREATE INDEX idx_practice_requests_user ON practice_requests(user_id, test_id);
       PRAGMA user_version = 5;
+    `);
+  }
+  if (user_version < 6) {
+    // Anti-cheating: an attempt is closed at once when the student leaves the test window
+    // (Alt+Tab, another tab, exiting full screen, ...). `violation` keeps what was detected.
+    db.exec(`
+      ALTER TABLE attempts ADD COLUMN violation TEXT;
+      PRAGMA user_version = 6;
+    `);
+  }
+  if (user_version < 7) {
+    // An answer option may carry a picture (with or without text).
+    db.exec(`
+      ALTER TABLE answer_options ADD COLUMN image_url TEXT;
+      PRAGMA user_version = 7;
+    `);
+  }
+  if (user_version < 8) {
+    // Anti-cheating gives one warning first: the first violation is stored here, the second ends the attempt.
+    db.exec(`
+      ALTER TABLE attempts ADD COLUMN warning TEXT;
+      ALTER TABLE attempts ADD COLUMN warning_detail TEXT;
+      ALTER TABLE attempts ADD COLUMN warned_at TEXT;
+      ALTER TABLE attempts ADD COLUMN violation_detail TEXT;
+      PRAGMA user_version = 8;
+    `);
+  }
+  if (user_version < 9) {
+    // Restrictions an administrator sets are frozen into each attempt when it starts.
+    db.exec(`
+      ALTER TABLE attempts ADD COLUMN proctor_rules TEXT;
+      PRAGMA user_version = 9;
+    `);
+  }
+  if (user_version < 10) {
+    // Face ID: the numeric fingerprint of a person's face (never the picture).
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS user_faces (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        descriptor BLOB NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      PRAGMA user_version = 10;
+    `);
+  }
+  if (user_version < 11) {
+    // Identity check at the start of a proctored test.
+    db.exec(`
+      ALTER TABLE attempts ADD COLUMN face_verified_at TEXT;
+      ALTER TABLE attempts ADD COLUMN face_failures INTEGER NOT NULL DEFAULT 0;
+      PRAGMA user_version = 11;
     `);
   }
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {

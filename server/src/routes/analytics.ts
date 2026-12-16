@@ -102,7 +102,7 @@ analyticsRouter.get('/tests/:id', staffOnly, (req, res) => {
   const w = attemptWhere(me, f);
   const attempts = all<any>(
     `SELECT at.id, at.user_id, u.first_name, u.last_name, at.score, at.max_score, at.percentage, at.correct_count,
-       at.wrong_count, at.skipped_count, at.duration_sec, at.completed_at, at.passed, at.finish_reason,
+       at.wrong_count, at.skipped_count, at.duration_sec, at.completed_at, at.passed, at.finish_reason, at.violation,
        COALESCE(g.name, (SELECT GROUP_CONCAT(g2.name, ', ') FROM group_students gs2 JOIN study_groups g2 ON g2.id = gs2.group_id WHERE gs2.user_id = at.user_id)) AS group_name
      ${ATTEMPT_FROM} ${w.sql} ORDER BY at.percentage DESC, at.completed_at`,
     ...w.params,
@@ -134,6 +134,7 @@ analyticsRouter.get('/tests/:id', staffOnly, (req, res) => {
     const optionCounts = q.options.map((o) => ({
       id: o.id,
       text: o.text,
+      image_url: o.image_url,
       is_correct: !!o.is_correct,
       count: qa.filter((a) => {
         if (!a.answer) return false;

@@ -1,6 +1,7 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { all, get, now, run, tx } from '../db.js';
+import { all, get, getSetting, now, run, tx } from '../db.js';
 import { badRequest, conflict, forbidden, HttpError, int, notFound, parse, requireAuth, requireRole, user } from '../http.js';
 import { assertCanViewTest, leadsStudent, loadTest } from '../services/access.js';
 import { audit } from '../services/audit.js';
@@ -13,6 +14,8 @@ import {
   type AssignmentRow,
   type AttemptRow,
 } from '../services/attempts.js';
+import { closestFace, decodeDescriptor, distance, hasFace, MATCH_DISTANCE, verifyLiveness } from '../services/face.js';
+import { attemptRules, currentRules, RULE_IDS } from '../services/proctoring.js';
 import { loadQuestions } from '../services/tests.js';
 
 export const attemptsRouter = Router();
@@ -36,6 +39,20 @@ function enforceDeadline(a: AttemptRow): AttemptRow {
     return loadAttempt(a.id);
   }
   return a;
+}
+
+/**
+ * Identity check: a proctored test whose restrictions require it shows no questions and takes no answers
+ * until the student's face matches the Face ID of their own account. Off when Face ID is switched off.
+ */
+function faceRequired(a: AttemptRow, isSample: boolean) {
+  return !isSample && getSetting('face_login_enabled') === '1' && attemptRules(a.proctor_rules).face_verify === 'block';
+}
+const faceVerified = (a: AttemptRow) => !!a.face_verified_at;
+
+function assertFaceOk(a: AttemptRow) {
+  const test = loadTest(a.test_id);
+  if (faceRequired(a, !!test.is_sample) && !faceVerified(a)) throw forbidden('face_verification_required');
 }
 
 attemptsRouter.post('/', requireRole('student'), (req, res) => {
@@ -72,8 +89,8 @@ attemptsRouter.post('/', requireRole('student'), (req, res) => {
     const byDuration = duration ? Date.now() + duration * 60_000 : Infinity;
     const deadline = new Date(Math.min(byDuration, Date.parse(asg.ends_at))).toISOString();
     const { id } = run(
-      `INSERT INTO attempts (assignment_id, test_id, user_id, status, started_at, deadline_at, question_order, option_order, ip)
-       VALUES (?, ?, ?, 'in_progress', ?, ?, ?, ?, ?)`,
+      `INSERT INTO attempts (assignment_id, test_id, user_id, status, started_at, deadline_at, question_order, option_order, ip, proctor_rules)
+       VALUES (?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, ?)`,
       asg.id,
       test.id,
       me.id,
@@ -82,6 +99,8 @@ attemptsRouter.post('/', requireRole('student'), (req, res) => {
       JSON.stringify(order),
       JSON.stringify(optionOrder),
       req.ip ?? null,
+      // Practice is not proctored; real tests keep the restrictions in force when they start.
+      test.is_sample ? null : JSON.stringify(currentRules()),
     );
     return { id, resumed: false, testId: test.id, attemptNo: used + 1 };
   });
@@ -99,7 +118,10 @@ attemptsRouter.get('/:id', (req, res) => {
   if (a.status === 'completed') return res.json({ id: a.id, status: 'completed' });
   const test = loadTest(a.test_id);
   const subject = get<{ name: string }>('SELECT name FROM subjects WHERE id = ?', test.subject_id)!;
-  const questions = loadQuestions(test.id);
+  const faceReq = faceRequired(a, !!test.is_sample);
+  const locked = faceReq && !faceVerified(a);
+  // Until the face is confirmed the questions stay on the server.
+  const questions = locked ? [] : loadQuestions(test.id);
   const byId = new Map(questions.map((q) => [q.id, q]));
   const optionOrder: Record<string, number[]> = JSON.parse(a.option_order);
   const ordered = (JSON.parse(a.question_order) as number[])
@@ -116,7 +138,7 @@ attemptsRouter.get('/:id', (req, res) => {
         image_url: q.image_url,
         score: q.score,
         // Correctness is never sent while the attempt is running; short-text accepted answers are hidden entirely.
-        options: q.type === 'short_text' ? [] : opts.map((o) => ({ id: o.id, text: o.text, text_ru: o.text_ru })),
+        options: q.type === 'short_text' ? [] : opts.map((o) => ({ id: o.id, text: o.text, text_ru: o.text_ru, image_url: o.image_url })),
       };
     });
   const answers = Object.fromEntries(
@@ -131,6 +153,14 @@ attemptsRouter.get('/:id', (req, res) => {
     started_at: a.started_at,
     deadline_at: a.deadline_at,
     server_now: now(),
+    // Proctoring (leaving the window ends the attempt) applies to real tests, not to practice.
+    proctored: !test.is_sample,
+    rules: test.is_sample ? null : attemptRules(a.proctor_rules),
+    warning: a.warning ?? null,
+    warning_detail: a.warning_detail ?? null,
+    face_required: faceReq,
+    face_verified: faceVerified(a),
+    has_face: faceReq ? hasFace(me.id) : undefined,
     test: { id: test.id, title: test.title, title_ru: test.title_ru, subject: subject.name, instruction: test.instruction, topic: test.topic, topic_ru: test.topic_ru },
     questions: ordered,
     answers,
@@ -171,6 +201,7 @@ attemptsRouter.put('/:id/answers', (req, res) => {
   if (a.user_id !== me.id) throw forbidden();
   a = enforceDeadline(a);
   if (a.status !== 'in_progress') throw conflict('attempt_closed');
+  assertFaceOk(a);
   const b = parse(z.object({ answers: z.array(answerBody).min(1).max(300) }), req.body);
   res.json({ savedAt: saveAnswers(a, b.answers) });
 });
@@ -182,8 +213,90 @@ attemptsRouter.post('/:id/finish', (req, res) => {
   a = enforceDeadline(a);
   if (a.status === 'in_progress') {
     const b = parse(z.object({ answers: z.array(answerBody).max(300).optional() }), req.body ?? {});
-    if (b.answers?.length) saveAnswers(a, b.answers);
+    if (b.answers?.length) {
+      assertFaceOk(a);
+      saveAnswers(a, b.answers);
+    }
     finalizeAttempt(a.id, 'manual');
+  }
+  res.json({ id: a.id, status: 'completed' });
+});
+
+/** The student shows their face (straight, then turned both ways); it must match their own Face ID. */
+const faceLimiter = rateLimit({ windowMs: 10 * 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'rate_limited' } });
+
+attemptsRouter.post('/:id/verify-face', faceLimiter, async (req, res) => {
+  const me = user(req);
+  let a = loadAttempt(int(req.params.id));
+  if (a.user_id !== me.id) throw forbidden();
+  a = enforceDeadline(a);
+  if (a.status !== 'in_progress') throw conflict('attempt_closed');
+  const test = loadTest(a.test_id);
+  if (!faceRequired(a, !!test.is_sample)) return res.json({ verified: true, required: false });
+  if (faceVerified(a)) return res.json({ verified: true });
+  const row = get<{ descriptor: Uint8Array }>('SELECT descriptor FROM user_faces WHERE user_id = ?', me.id);
+  if (!row) throw conflict('face_not_enrolled');
+  const b = parse(
+    z.object({ challengeId: z.string().regex(/^[0-9a-f]{32}$/), frames: z.array(z.string().max(1_500_000)).min(1).max(3) }),
+    req.body,
+  );
+  const descriptor = await verifyLiveness(b.challengeId, b.frames);
+  const d = distance(descriptor, decodeDescriptor(row.descriptor));
+  const meta = { testId: a.test_id, distance: +d.toFixed(3) };
+  if (d > MATCH_DISTANCE) {
+    run('UPDATE attempts SET face_failures = face_failures + 1 WHERE id = ?', a.id);
+    // Whose face it was, if it belongs to another account (helps the teacher spot a stand-in).
+    const other = closestFace(descriptor, me.id);
+    audit(req, 'attempt.face_mismatch', {
+      entityType: 'attempt',
+      entityId: a.id,
+      result: 'failure',
+      metadata: { ...meta, ...(other && other.distance <= MATCH_DISTANCE ? { matchedUserId: other.userId } : {}) },
+    });
+    throw new HttpError(422, 'face_mismatch');
+  }
+  run('UPDATE attempts SET face_verified_at = ? WHERE id = ?', now(), a.id);
+  audit(req, 'attempt.face_verified', { entityType: 'attempt', entityId: a.id, metadata: meta });
+  res.json({ verified: true });
+});
+
+/** What the browser reported when the student left the test window. */
+
+/**
+ * Anti-cheating: the client reports a violation (Alt+Tab, another tab or app, a forbidden key, ...).
+ * The first one only warns the student (kept on the attempt, so a reload does not reset it); the second
+ * closes and scores the attempt at once. Practice on the sample bank is exempt.
+ */
+attemptsRouter.post('/:id/violation', (req, res) => {
+  const me = user(req);
+  let a = loadAttempt(int(req.params.id));
+  if (a.user_id !== me.id) throw forbidden();
+  a = enforceDeadline(a);
+  if (a.status === 'in_progress') {
+    const b = parse(
+      z.object({
+        /** The restriction that was broken (see services/proctoring.ts). */
+        type: z.enum(RULE_IDS),
+        /** What exactly happened, e.g. the key combination ("Ctrl+P"). */
+        detail: z.string().trim().max(40).optional(),
+        answers: z.array(answerBody).max(300).optional(),
+      }),
+      req.body ?? {},
+    );
+    const test = loadTest(a.test_id);
+    if (test.is_sample) throw badRequest('practice_not_proctored');
+    // Only a rule that was in force as a violation when the attempt started counts.
+    if (attemptRules(a.proctor_rules)[b.type] !== 'violation') throw badRequest('rule_not_enforced');
+    if (b.answers?.length && !(faceRequired(a, !!test.is_sample) && !faceVerified(a))) saveAnswers(a, b.answers);
+    const detail = b.detail || null;
+    if (!a.warning) {
+      run('UPDATE attempts SET warning = ?, warning_detail = ?, warned_at = ? WHERE id = ?', b.type, detail, now(), a.id);
+      audit(req, 'attempt.warning', { entityType: 'attempt', entityId: a.id, metadata: { testId: a.test_id, type: b.type, detail } });
+      return res.json({ id: a.id, status: 'warned', warning: b.type, warning_detail: detail });
+    }
+    finalizeAttempt(a.id, 'violation', b.type);
+    run('UPDATE attempts SET violation_detail = ? WHERE id = ?', detail, a.id);
+    audit(req, 'attempt.violation', { entityType: 'attempt', entityId: a.id, metadata: { testId: a.test_id, type: b.type, detail } });
   }
   res.json({ id: a.id, status: 'completed' });
 });
@@ -216,6 +329,10 @@ attemptsRouter.get('/:id/result', (req, res) => {
     completed_at: a.completed_at,
     duration_sec: a.duration_sec,
     finish_reason: a.finish_reason,
+    violation: a.violation ?? null,
+    violation_detail: a.violation_detail ?? null,
+    warning: a.warning ?? null,
+    warning_detail: a.warning_detail ?? null,
     show_result: showResult,
     show_answers: showAnswers,
     answers_after_end: !staff && !!asg.show_answers && !finishedForGood,
@@ -262,7 +379,7 @@ attemptsRouter.get('/:id/result', (req, res) => {
         score: ans?.score ?? 0,
         is_correct: ans?.is_correct ?? null,
         answer: ans?.answer ? JSON.parse(ans.answer) : null,
-        options: q.options.map((o) => ({ id: o.id, text: o.text, text_ru: o.text_ru, is_correct: !!o.is_correct })),
+        options: q.options.map((o) => ({ id: o.id, text: o.text, text_ru: o.text_ru, image_url: o.image_url, is_correct: !!o.is_correct })),
       };
     });
   res.json({ ...base, ...summary, review });
@@ -348,7 +465,7 @@ studentRouter.get('/attempts', (req, res) => {
   const me = user(req);
   const rows = all<any>(
     `SELECT at.id, at.status, at.started_at, at.completed_at, at.duration_sec, at.score, at.max_score, at.percentage,
-       at.correct_count, at.wrong_count, at.skipped_count, at.passed, at.finish_reason, at.assignment_id,
+       at.correct_count, at.wrong_count, at.skipped_count, at.passed, at.finish_reason, at.violation, at.assignment_id,
        t.title, t.title_ru, t.id AS test_id, s.name AS subject_name, asg.show_result
      FROM attempts at JOIN tests t ON t.id = at.test_id JOIN subjects s ON s.id = t.subject_id JOIN assignments asg ON asg.id = at.assignment_id
      WHERE at.user_id = ? AND t.is_sample = 0 ORDER BY at.started_at DESC`,

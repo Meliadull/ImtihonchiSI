@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, del, downloadUrl, patch, put, useApi } from '../api';
 import { useMe } from '../auth';
 import { Bars, DistributionDonut, TrendChart } from '../components/charts';
-import { distinct, matchesSearch, ResetFilters, useSubjects, ValueSelect } from '../components/common';
+import { distinct, matchesSearch, ResetFilters, Subj, useSubjects, ValueSelect } from '../components/common';
 import { Avatar, Badge, Button, Card, Check, Confirm, Empty, Field, Input, Loader, Modal, PageHead, PctBadge, Select, Stat, Tabs, useAction } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 
@@ -280,7 +280,7 @@ function ManageLinks({ group, onClose, onDone }: { group: any; onClose: () => vo
       <div className="label mt" style={{ marginBottom: 8 }}>{t('nav.subjects')}</div>
       <div className="grid g2" style={{ gap: 6 }}>
         {subjects.data?.map((s) => (
-          <Check key={s.id} checked={sIds.includes(s.id)} onChange={() => toggle(sIds, setSIds, s.id)} label={s.name} />
+          <Check key={s.id} checked={sIds.includes(s.id)} onChange={() => toggle(sIds, setSIds, s.id)} label={<Subj name={s.name} />} />
         ))}
       </div>
     </Modal>
@@ -343,7 +343,7 @@ export function GroupDetail() {
             ))}
             {g.subjects.map((s: any) => (
               <Badge key={s.id} tone="blue">
-                {s.name}
+                <Subj name={s.name} />
               </Badge>
             ))}
           </div>
@@ -495,7 +495,7 @@ export function GroupDetail() {
           {tab === 'tests' && (stats.data?.tests.length ?? 0) > 0 && (
             <div className="filters">
               <Input className="search-input" placeholder={t('filters.searchTests')} value={testSearch} onChange={(e) => setTestSearch(e.target.value)} />
-              <ValueSelect value={testSubject} onChange={setTestSubject} options={distinct(stats.data.tests.map((x: any) => x.subject_name))} allLabel={t('filters.allSubjects')} />
+              <ValueSelect value={testSubject} onChange={setTestSubject} options={distinct(stats.data.tests.map((x: any) => x.subject_name))} allLabel={t('filters.allSubjects')} subjects />
               <ResetFilters
                 active={!!(testSearch || testSubject)}
                 onReset={() => {
@@ -531,7 +531,7 @@ export function GroupDetail() {
                             return (
                               <tr key={x.id} className={canOpen ? 'click' : undefined} onClick={canOpen ? () => nav(`/app/tests/${x.id}`) : undefined}>
                                 <td className="bold">{x.title}</td>
-                                <td>{x.subject_name}</td>
+                                <td><Subj name={x.subject_name} /></td>
                                 <td className="small">{x.teacher_name}</td>
                                 <td>{x.participants}</td>
                                 <td>{x.passed}</td>

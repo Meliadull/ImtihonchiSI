@@ -148,9 +148,18 @@ groupsRouter.put('/:id/subjects', requireRole('admin'), (req, res) => {
 /* ---------- Subjects ---------- */
 
 // Admin defines the subject itself (name, description, teachers); its topics are maintained by the teachers of the subject.
+const optName = z
+  .string()
+  .trim()
+  .max(80)
+  .nullish()
+  .transform((v) => v || null);
 const subjectBody = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(1000).default(''),
+  // How the subject is shown in the Uzbek / Russian interface (empty: the main name is used).
+  name_uz: optName,
+  name_ru: optName,
 });
 const topicsBody = z.object({ topics: z.array(z.string().trim().min(1).max(120)).max(100) });
 
@@ -180,11 +189,13 @@ subjectsRouter.post('/', requireRole('admin'), (req, res) => {
   const b = parse(subjectBody, req.body);
   if (get('SELECT 1 FROM subjects WHERE LOWER(name) = LOWER(?)', b.name)) throw conflict('subject_exists');
   const { id } = run(
-    'INSERT INTO subjects (name, description, topics, created_at) VALUES (?, ?, ?, ?)',
+    'INSERT INTO subjects (name, description, topics, created_at, name_uz, name_ru) VALUES (?, ?, ?, ?, ?, ?)',
     b.name,
     b.description,
     '[]',
     now(),
+    b.name_uz,
+    b.name_ru,
   );
   audit(req, 'subject.create', { entityType: 'subject', entityId: id, metadata: { name: b.name } });
   res.status(201).json({ id });
@@ -193,7 +204,14 @@ subjectsRouter.post('/', requireRole('admin'), (req, res) => {
 subjectsRouter.patch('/:id', requireRole('admin'), (req, res) => {
   const id = int(req.params.id);
   const b = parse(subjectBody, req.body);
-  const r = run('UPDATE subjects SET name = ?, description = ? WHERE id = ?', b.name, b.description, id);
+  const r = run(
+    'UPDATE subjects SET name = ?, description = ?, name_uz = ?, name_ru = ? WHERE id = ?',
+    b.name,
+    b.description,
+    b.name_uz,
+    b.name_ru,
+    id,
+  );
   if (!r.changes) throw notFound();
   audit(req, 'subject.update', { entityType: 'subject', entityId: id, metadata: { name: b.name } });
   res.json({ ok: true });

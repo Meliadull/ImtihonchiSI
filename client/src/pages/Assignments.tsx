@@ -6,6 +6,7 @@ import { useMe } from '../auth';
 import { GroupSelect, ResetFilters, SubjectSelect, TeacherSelect, useGroups } from '../components/common';
 import { Badge, Button, Card, Check, Confirm, Empty, Field, Input, Loader, Modal, PageHead, PctBadge, Select, Seg, ToggleRow, useAction } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
+import { useSubjectName } from '../localize';
 
 const toLocalInput = (d: Date) => {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -26,6 +27,7 @@ export interface AssignDefaults {
 
 /** Assignment form: test → groups / students → parameters → assign. Also used for editing. */
 export function AssignModal({ defaults, editing, onClose, onDone }: { defaults: AssignDefaults; editing?: any; onClose: () => void; onDone: () => void }) {
+  const sn = useSubjectName();
   const { t } = useI18n();
   const groups = useGroups();
   const tests = useApi<any[]>(defaults.testId || editing ? null : '/tests', { status: 'published' });
@@ -95,7 +97,7 @@ export function AssignModal({ defaults, editing, onClose, onDone }: { defaults: 
             <Select value={testId ?? ''} onChange={(e) => setTestId(Number(e.target.value))}>
               {tests.data?.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {x.title} — {x.subject_name}
+                  {x.title} — {sn(x.subject_name)}
                 </option>
               ))}
             </Select>

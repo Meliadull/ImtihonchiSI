@@ -247,7 +247,7 @@ function QuestionAnalysis({ questions }: { questions: any[] }) {
                   <div key={o.id} className="bar-row" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr) 70px' }}>
                     <span className="ellipsis">
                       {o.is_correct ? '✓ ' : ''}
-                      <OptionText type={q.type} text={o.text} />
+                      <OptionText type={q.type} text={o.text} image={o.image_url} />
                     </span>
                     <Progress value={pct} color={o.is_correct ? 'var(--green)' : '#94a3b8'} />
                     <span className="right small">
@@ -460,7 +460,7 @@ export function TestDetail() {
                       {q.options.map((o: any) => (
                         <div key={o.id} className="row gap-sm small" style={{ padding: '3px 0' }}>
                           {o.is_correct ? <CheckCircle2 size={15} color="var(--green)" /> : <span style={{ width: 15 }} />}
-                          <OptionText type={q.type} text={tr(o)} />
+                          <OptionText type={q.type} text={tr(o)} image={o.image_url} />
                         </div>
                       ))}
                     </div>
@@ -575,6 +575,11 @@ function Participants({ attempts }: { attempts: any[] }) {
                     <td className="nowrap">{f.dateTime(a.completed_at)}</td>
                     <td>
                       <Badge tone={a.passed ? 'green' : 'red'}>{a.passed ? t('result.passed') : t('result.failed')}</Badge>
+                      {a.violation && (
+                        <span title={t(`violation.${a.violation}`)} style={{ marginLeft: 6 }}>
+                          <Badge tone="red">{t('finish.violation')}</Badge>
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}

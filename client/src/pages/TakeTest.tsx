@@ -1,12 +1,17 @@
-import { AlertTriangle, ArrowLeft, ArrowRight, Bookmark, Check, CloudOff, Flag, Loader2, Timer } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Bookmark, Check, CloudOff, Flag, Loader2, ShieldAlert, Timer } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import { OptionText } from '../components/common';
 import { LangSwitch } from '../components/Layout';
 import { RichText } from '../components/RichText';
-import { Button, Card, ErrorBox, Input, Modal, Progress, Spinner } from '../components/ui';
+import { Button, Card, ErrorBox, Input, Modal, Progress, Spinner, useToast } from '../components/ui';
 import { useI18n } from '../i18n';
+import { EVENT_RULES, KEY_RULES, matchClipboardKey, matchKey, needsCamera, type RuleSet, violationText } from '../proctoring';
+import type { FaceLandmarker } from '@mediapipe/tasks-vision';
+import { CameraProctor } from '../components/CameraProctor';
+import { FaceVerifyStep } from '../components/FaceVerify';
+import { loadFaceTracker } from '../faceTracker';
 import { useLoc, useSubjectName } from '../localize';
 import { ThemeToggle } from '../theme';
 import type { Question } from '../types';
@@ -17,10 +22,33 @@ interface AttemptData {
   status: string;
   deadline_at: string;
   server_now: string;
+  /** Real (non-practice) tests: the first violation warns, the second ends the attempt. */
+  proctored?: boolean;
+  /** The warning already given in this attempt (it survives a reload). */
+  warning?: string | null;
+  warning_detail?: string | null;
+  /** Restrictions frozen when the attempt started. */
+  rules?: RuleSet | null;
+  /** Identity check: questions arrive only after the face matches the account's Face ID. */
+  face_required?: boolean;
+  face_verified?: boolean;
+  has_face?: boolean;
   test: { id: number; title: string; subject: string; instruction: string; topic: string };
   questions: Question[];
   answers: Record<string, { answer: Answer; flagged: boolean }>;
 }
+
+interface Breach {
+  /** Rule id (see proctoring.ts). */
+  type: string;
+  detail?: string;
+}
+
+/** Chromium exposes whether a second monitor is connected; other browsers return undefined. */
+const hasSecondScreen = () => (window.screen as Screen & { isExtended?: boolean }).isExtended === true;
+
+/** Events from one action (e.g. Alt+Tab fires blur and visibilitychange) are counted once. */
+const SAME_ACTION_MS = 2000;
 
 const isAnswered = (a: Answer | undefined) =>
   a !== null && a !== undefined && !(Array.isArray(a) && a.length === 0) && !(typeof a === 'string' && a.trim() === '');
@@ -42,6 +70,21 @@ export function TakeTest() {
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'offline'>('saved');
   const [confirm, setConfirm] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  // Proctoring: the student confirms the rules (and enters full screen) before the questions are shown.
+  const [armed, setArmed] = useState(false);
+  const [secondScreen, setSecondScreen] = useState(false);
+  // Camera supervision (only when the administrator turned a camera restriction on).
+  const [camera, setCamera] = useState<{ stream: MediaStream; tracker: FaceLandmarker } | null>(null);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  useEffect(() => () => camera?.stream.getTracks().forEach((tr) => tr.stop()), [camera]);
+  /** The warning on screen right now (the first violation). */
+  const [warning, setWarning] = useState<Breach | null>(null);
+  // Bumped after the identity check to load the questions.
+  const [reload, setReload] = useState(0);
+  const warnedRef = useRef(false);
+  const lastBreachAt = useRef(0);
+  const toast = useToast();
 
   const dirty = useRef<Set<number>>(new Set());
   const answersRef = useRef(answers);
@@ -109,11 +152,12 @@ export function TakeTest() {
         }
         setAnswers(a);
         setFlags(fl);
+        warnedRef.current = !!d.warning;
         setData(d);
         if (dirty.current.size) setTimeout(flush, 0);
       })
       .catch(setError);
-  }, [id, nav, storageKey, flush]);
+  }, [id, nav, storageKey, flush, reload]);
 
   const finish = useCallback(
     async (auto = false) => {
@@ -136,6 +180,177 @@ export function TakeTest() {
     },
     [id, nav, storageKey],
   );
+
+  const closeOnViolation = useCallback(
+    (type: string) => {
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        /* ignore */
+      }
+      nav(`/app/attempts/${id}/result`, { replace: true, state: { violation: type } });
+    },
+    [id, nav, storageKey],
+  );
+
+  /**
+   * A violation: the first one shows a warning naming what was done, the next one ends the attempt.
+   * The server keeps the warning, so reloading the page does not reset it.
+   */
+  const report = useCallback(
+    (b: Breach) => {
+      if (finishedRef.current) return;
+      const at = Date.now();
+      if (at - lastBreachAt.current < SAME_ACTION_MS) return;
+      lastBreachAt.current = at;
+      const items = [...dirty.current].map((q) => ({ questionId: q, answer: answersRef.current[q] ?? null, flagged: !!flagsRef.current[q] }));
+      const final = warnedRef.current;
+      warnedRef.current = true;
+      if (final) {
+        finishedRef.current = true;
+        setFinishing(true);
+      } else {
+        setWarning(b);
+      }
+      // keepalive lets the request complete even if the tab is being closed or hidden.
+      fetch(`/api/attempts/${id}/violation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: b.type, detail: b.detail, answers: items }),
+        credentials: 'same-origin',
+        keepalive: true,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then((r: { status?: string } | null) => {
+          if (final || r?.status === 'completed') {
+            finishedRef.current = true;
+            closeOnViolation(b.type);
+          } else if (r?.status === 'warned') {
+            items.forEach((it) => {
+              if (answersRef.current[it.questionId] === it.answer) dirty.current.delete(it.questionId);
+            });
+          }
+        });
+    },
+    [id, closeOnViolation],
+  );
+
+  // Full screen is not required: entering or leaving it (F11) is not a violation.
+  /** Rules in a given mode, as short text for the rules screen. */
+  const ruleLines = (rules: RuleSet | null | undefined, m: 'block' | 'violation') => [
+    ...EVENT_RULES.filter((id) => rules?.[id] === m).map((id) => t(`proctor.rule.${id}`)),
+    ...KEY_RULES.filter((r) => rules?.[r.id] === m).map((r) => r.label),
+  ];
+
+  const startProctored = async () => {
+    if (hasSecondScreen()) {
+      setSecondScreen(true);
+      return;
+    }
+    if (needsCamera(data?.rules) && !camera) {
+      setCameraBusy(true);
+      setCameraError(null);
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new DOMException('no camera', 'NotFoundError');
+        const [stream, tracker] = await Promise.all([
+          navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false }),
+          loadFaceTracker(),
+        ]);
+        setCamera({ stream, tracker });
+      } catch (e) {
+        setCameraError(
+          e instanceof DOMException ? t(e.name === 'NotAllowedError' ? 'face.cameraDenied' : 'take.camera.required') : t('take.camera.loadFailed'),
+        );
+        return;
+      } finally {
+        setCameraBusy(false);
+      }
+    }
+    setArmed(true);
+  };
+
+  // Anti-cheating watchers. Each restriction works as the administrator set it: off, block or violation.
+  const rules = data?.rules;
+  useEffect(() => {
+    if (!data?.proctored || !armed || !rules) return;
+    const mode = (id: string) => rules[id] ?? 'off';
+    const notAllowed = () => toast(t('take.proctor.blocked'), 'error');
+    /** Applies a rule; returns true when the default action must be stopped. */
+    const apply = (id: string, detail?: string) => {
+      const m = mode(id);
+      if (m === 'violation') report({ type: id, detail });
+      else if (m === 'block') notAllowed();
+      return m !== 'off';
+    };
+    let blurTimer: ReturnType<typeof setTimeout> | undefined;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden' && mode('ev_tab_hidden') === 'violation') report({ type: 'ev_tab_hidden' });
+    };
+    const onBlur = () => {
+      if (mode('ev_window_blur') !== 'violation') return;
+      // A short check filters out focus moving inside the page itself.
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (!document.hasFocus()) report({ type: 'ev_window_blur' });
+      }, 150);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Copy, cut and paste keys (Ctrl+C, Ctrl+Insert, Shift+Insert...) all follow the clipboard rule.
+      const c = matchClipboardKey(e);
+      if (c) {
+        if (mode('ev_clipboard') === 'off') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) apply('ev_clipboard', c.label);
+        return;
+      }
+      const r = matchKey(e);
+      if (!r || r.id === 'key_printscreen') return;
+      // Selecting all of one's own text in the short-answer field is harmless.
+      if (r.id === 'key_ctrl_a' && (e.target as HTMLElement | null)?.tagName === 'INPUT') return;
+      if (mode(r.id) === 'off') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) apply(r.id, r.label);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'PrintScreen' && mode('key_printscreen') === 'violation') report({ type: 'key_printscreen', detail: 'Print Screen' });
+    };
+    const onContextMenu = (e: Event) => {
+      if (apply('ev_context_menu')) e.preventDefault();
+    };
+    // Copying through the menu or any key the page did not see.
+    const onClipboard = (e: Event) => {
+      if (apply('ev_clipboard')) e.preventDefault();
+    };
+    // Without the clipboard there is no point in selecting or dragging text out of the test.
+    const noCopy = mode('ev_clipboard') !== 'off';
+    const noSelect = (e: Event) => {
+      if (e.type === 'selectstart' && (e.target as HTMLElement | null)?.tagName === 'INPUT') return;
+      e.preventDefault();
+    };
+    const selectEvents = noCopy ? ['selectstart', 'dragstart', 'drop'] : [];
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    document.addEventListener('contextmenu', onContextMenu, true);
+    ['copy', 'cut', 'paste'].forEach((ev) => document.addEventListener(ev, onClipboard, true));
+    selectEvents.forEach((ev) => document.addEventListener(ev, noSelect, true));
+    // The window may already have been hidden while the rules were on screen.
+    onVisibility();
+    return () => {
+      clearTimeout(blurTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      document.removeEventListener('contextmenu', onContextMenu, true);
+      ['copy', 'cut', 'paste'].forEach((ev) => document.removeEventListener(ev, onClipboard, true));
+      selectEvents.forEach((ev) => document.removeEventListener(ev, noSelect, true));
+    };
+  }, [data?.proctored, armed, rules, report, toast, t]);
 
   // Timer
   useEffect(() => {
@@ -212,11 +427,78 @@ export function TakeTest() {
   const ss = remaining != null ? remaining % 60 : 0;
   const hh = Math.floor(mm / 60);
   const timeText = remaining == null ? '--:--' : hh ? `${hh}:${String(mm % 60).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-  const value = answers[q.id];
+  const value = q ? answers[q.id] : undefined;
   const unanswered = total - answeredCount;
 
+  if (data.proctored && !armed) {
+    return (
+      <div className="take" style={{ padding: '40px 16px' }}>
+        <Card className="proctor-gate">
+          <div className="row" style={{ alignItems: 'flex-start' }}>
+            <ShieldAlert size={32} color="var(--red)" style={{ flexShrink: 0 }} />
+            <div>
+              <h2 style={{ marginTop: 0 }}>{t('take.proctor.title')}</h2>
+              <p className="muted" style={{ marginTop: 4 }}>
+                {sn(data.test.subject)} — {tr(data.test, 'title')}
+              </p>
+            </div>
+          </div>
+          <div className="alert warning mt">
+            <AlertTriangle /> {t('take.proctor.warning')}
+          </div>
+          <ul className="proctor-rules">
+            {ruleLines(data.rules, 'violation').length > 0 && (
+              <li>
+                <b>{t('take.proctor.violations')}</b> {ruleLines(data.rules, 'violation').join('; ')}.
+              </li>
+            )}
+            {ruleLines(data.rules, 'block').length > 0 && (
+              <li>
+                <b>{t('take.proctor.blockedList')}</b> {ruleLines(data.rules, 'block').join('; ')}.
+              </li>
+            )}
+            {needsCamera(data.rules) && <li>{t('take.camera.gate')}</li>}
+            {data.face_required && <li>{t('take.face.gate')}</li>}
+            <li>{t('take.proctor.rule.prepare')}</li>
+          </ul>
+          {data.warning && (
+            <div className="alert error mt">
+              <ShieldAlert />
+              <div>
+                <b>{t('take.proctor.alreadyWarned')}</b>
+                <div>{t('take.proctor.reason', { reason: violationText(t, data.warning, data.warning_detail) })}</div>
+              </div>
+            </div>
+          )}
+          {secondScreen && (
+            <div className="alert error mt">
+              <AlertTriangle /> {t('take.proctor.secondScreen')}
+            </div>
+          )}
+          {cameraError && (
+            <div className="alert error mt">
+              <AlertTriangle /> {cameraError}
+            </div>
+          )}
+          {data.face_required && (
+            <FaceVerifyStep attemptId={data.id} verified={!!data.face_verified} hasFace={!!data.has_face} onVerified={() => setReload((n) => n + 1)} />
+          )}
+          <div className="row between mt" style={{ flexWrap: 'wrap', marginTop: 20 }}>
+            <span className="small muted">
+              <Timer size={14} /> {t('take.timeLeft')}: {timeText}
+            </span>
+            <Button variant="primary" loading={cameraBusy} disabled={!!data.face_required && !data.face_verified} onClick={startProctored}>
+              {t('take.proctor.start')}
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   return (
-    <div className="take">
+    <div className={`take${data.proctored && data.rules?.ev_clipboard !== 'off' ? ' proctored' : ''}`}>
+      {camera && armed && data.rules && <CameraProctor stream={camera.stream} tracker={camera.tracker} rules={data.rules} onBreach={(type) => report({ type })} />}
       <header className="take-head">
         <div className="subj">{sn(data.test.subject).slice(0, 1)}</div>
         <div className="grow">
@@ -241,6 +523,11 @@ export function TakeTest() {
             )}
           </div>
         </div>
+        {data.proctored && (warning || warnedRef.current) && (
+          <span className="badge red" title={t('take.proctor.warnText')} style={{ marginRight: 8 }}>
+            <ShieldAlert size={13} /> {t('take.proctor.warnedBadge')}
+          </span>
+        )}
         <span className="take-theme">
           <ThemeToggle />
         </span>
@@ -326,7 +613,7 @@ export function TakeTest() {
                       } else setAnswer(q.id, o.id);
                     }}
                   />
-                  <OptionText type={q.type} text={tr(o)} />
+                  <OptionText type={q.type} text={tr(o)} image={o.image_url} />
                 </label>
               );
             })
@@ -359,6 +646,25 @@ export function TakeTest() {
         </Card>
       </div>
 
+      {warning && (
+        <Modal
+          title={t('take.proctor.warnTitle')}
+          onClose={() => setWarning(null)}
+          footer={
+            <Button variant="primary" onClick={() => setWarning(null)}>
+              {t('take.proctor.warnOk')}
+            </Button>
+          }
+        >
+          <div className="alert error" style={{ marginBottom: 12 }}>
+            <ShieldAlert />
+            <div>
+              <b>{t('take.proctor.reason', { reason: violationText(t, warning.type, warning.detail) })}</b>
+            </div>
+          </div>
+          <p style={{ margin: 0 }}>{t('take.proctor.warnText')}</p>
+        </Modal>
+      )}
       {confirm && (
         <Modal
           title={t('take.finishTitle')}

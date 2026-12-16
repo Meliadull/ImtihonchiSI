@@ -4,9 +4,16 @@ import { badRequest } from '../http.js';
 import { QUESTION_TYPES, type QuestionType } from '../types.js';
 
 const ruText = (max: number) => z.string().trim().max(max).nullable().optional();
+const imageUrl = z
+  .string()
+  .regex(/^\/uploads\/[a-f0-9]{32}\.(png|jpg|gif|webp)$/)
+  .nullable()
+  .optional();
 
 export const optionInput = z.object({
   text: z.string().trim().max(1000),
+  /** Optional picture of the option (single / multiple choice); the text may then be empty. */
+  imageUrl,
   /** Optional Russian translation of the option. */
   textRu: ruText(1000),
   isCorrect: z.boolean(),
@@ -15,11 +22,7 @@ export const optionInput = z.object({
 export const questionInput = z.object({
   type: z.enum(QUESTION_TYPES as [QuestionType, ...QuestionType[]]),
   text: z.string().trim().min(1).max(5000),
-  imageUrl: z
-    .string()
-    .regex(/^\/uploads\/[a-f0-9]{32}\.(png|jpg|gif|webp)$/)
-    .nullable()
-    .optional(),
+  imageUrl,
   explanation: z.string().trim().max(5000).optional().default(''),
   /** Optional Russian translations; the main fields hold the original text. */
   textRu: ruText(5000),
@@ -40,7 +43,8 @@ export function validateQuestion(q: QuestionInput): string[] {
     q.options = BOOL_TOKENS[q.type].map((text, i) => ({ text, isCorrect: i === correctIdx }));
     return errors;
   }
-  q.options = q.options.filter((o) => o.text.length > 0);
+  if (q.type === 'short_text') q.options = q.options.map((o) => ({ ...o, imageUrl: null }));
+  q.options = q.options.filter((o) => o.text.length > 0 || !!o.imageUrl);
   const correct = q.options.filter((o) => o.isCorrect).length;
   if (q.type === 'short_text') {
     if (q.options.length < 1) errors.push('need_accepted_answer');
@@ -98,10 +102,11 @@ export function replaceQuestions(testId: number, questions: QuestionInput[]) {
       );
       q.options.forEach((o, j) =>
         run(
-          'INSERT INTO answer_options (question_id, text, text_ru, is_correct, position) VALUES (?, ?, ?, ?, ?)',
+          'INSERT INTO answer_options (question_id, text, text_ru, image_url, is_correct, position) VALUES (?, ?, ?, ?, ?, ?)',
           id,
           o.text,
           o.textRu || null,
+          o.imageUrl ?? null,
           o.isCorrect,
           j + 1,
         ),
@@ -120,7 +125,7 @@ export function questionsForCopy(testId: number): QuestionInput[] {
     explanation: q.explanation,
     explanationRu: q.explanation_ru,
     score: q.score,
-    options: q.options.map((o) => ({ text: o.text, textRu: o.text_ru, isCorrect: !!o.is_correct })),
+    options: q.options.map((o) => ({ text: o.text, textRu: o.text_ru, imageUrl: o.image_url, isCorrect: !!o.is_correct })),
   }));
 }
 
@@ -129,6 +134,7 @@ export interface OptionRow {
   question_id: number;
   text: string;
   text_ru: string | null;
+  image_url: string | null;
   is_correct: number;
   position: number;
 }

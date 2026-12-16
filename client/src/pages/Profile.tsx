@@ -4,6 +4,7 @@ import { api, del, fileToBase64, patch, useApi } from '../api';
 import { useAuth, useMe } from '../auth';
 import { Avatar, Badge, Button, Card, Check, Field, Input, Loader, PageHead, Select, errorText, useAction, useToast } from '../components/ui';
 import { useFormat, useI18n, type Lang } from '../i18n';
+import { FaceIdCard } from '../components/FaceIdCard';
 
 export function Profile() {
   const me = useMe();
@@ -126,6 +127,7 @@ export function Profile() {
               </div>
             </Card>
             <div className="stack">
+              <FaceIdCard />
               <Card title={me.has_password ? t('profile.changePassword') : t('profile.setPassword')}>
                 <div className="stack" style={{ gap: 12 }}>
                   {!!me.has_password && (

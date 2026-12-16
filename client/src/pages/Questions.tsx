@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi } from '../api';
-import { SubjectSelect } from '../components/common';
+import { Subj, SubjectSelect } from '../components/common';
 import { RichText } from '../components/RichText';
 import { Card, Empty, Input, Loader, PageHead, PctBadge, Select } from '../components/ui';
 import { useI18n } from '../i18n';
@@ -53,7 +53,7 @@ export function Questions() {
                         <td>
                           <Link to={`/app/tests/${q.test_id}`}>{q.test_title}</Link>
                           <div className="tiny muted">
-                            {q.subject_name}
+                            <Subj name={q.subject_name} />
                             {q.topic ? ` · ${q.topic}` : ''}
                           </div>
                         </td>

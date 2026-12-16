@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { downloadUrl, useApi } from '../api';
 import { useMe } from '../auth';
 import { Bars, DistributionDonut, TrendChart } from '../components/charts';
-import { distinct, matchesSearch, ResetFilters, useGroups, ValueSelect } from '../components/common';
+import { distinct, matchesSearch, ResetFilters, Subj, useGroups, ValueSelect } from '../components/common';
 import { Avatar, Badge, Button, Card, Empty, Input, Loader, PageHead, PctBadge, Progress, Select, Stat, Tabs } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 
@@ -250,7 +250,7 @@ export function MyClass() {
                   {d.assignments.length > 0 && (
                     <div className="filters" style={{ padding: '14px 20px 0', marginBottom: 0 }}>
                       <Input className="search-input" placeholder={t('filters.searchTests')} value={asSearch} onChange={(e) => setAsSearch(e.target.value)} />
-                      <ValueSelect value={asSubject} onChange={setAsSubject} options={distinct(d.assignments.map((a: any) => a.subject_name))} allLabel={t('filters.allSubjects')} />
+                      <ValueSelect value={asSubject} onChange={setAsSubject} options={distinct(d.assignments.map((a: any) => a.subject_name))} allLabel={t('filters.allSubjects')} subjects />
                       <ValueSelect value={asTeacher} onChange={setAsTeacher} options={distinct(d.assignments.map((a: any) => a.teacher_name))} allLabel={t('filters.allTeachers')} />
                       <Select value={asState} onChange={(e) => setAsState(e.target.value)} aria-label={t('common.status')}>
                         <option value="">{t('results.anyStatus')}</option>
@@ -298,7 +298,7 @@ export function MyClass() {
                               <tr key={a.id} className={own ? 'click' : undefined} onClick={own ? () => nav(`/app/tests/${a.test_id}`) : undefined}>
                                 <td>
                                   <div className="bold">{a.title}</div>
-                                  <div className="tiny muted">{a.subject_name}</div>
+                                  <div className="tiny muted"><Subj name={a.subject_name} /></div>
                                 </td>
                                 <td className="small">{a.teacher_name}</td>
                                 <td className="nowrap small">

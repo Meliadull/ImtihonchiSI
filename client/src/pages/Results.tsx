@@ -2,7 +2,7 @@ import { Download, FileSpreadsheet } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { downloadUrl, useApi } from '../api';
-import { GroupSelect, PeriodSelect, SubjectSelect, usePeriod } from '../components/common';
+import { GroupSelect, PeriodSelect, Subj, SubjectSelect, usePeriod } from '../components/common';
 import { Badge, Button, Card, Empty, Input, Loader, PageHead, Pager, PctBadge, Select } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 
@@ -96,7 +96,7 @@ export function Results() {
                             <td>{r.group_name}</td>
                             <td>
                               {r.title}
-                              <div className="tiny muted">{r.subject_name}</div>
+                              <div className="tiny muted"><Subj name={r.subject_name} /></div>
                             </td>
                             <td>
                               {r.score} / {r.max_score}

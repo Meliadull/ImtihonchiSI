@@ -7,6 +7,9 @@ import { config } from './config.js';
 import { get, migrate } from './db.js';
 import { errorHandler, notFound } from './http.js';
 import { adminRouter, auditRouter, notificationsRouter, searchRouter } from './routes/admin.js';
+import { faceRouter } from './routes/face.js';
+import { warmUpFace } from './services/face.js';
+import { proctoringRouter } from './routes/proctoring.js';
 import { analyticsRouter } from './routes/analytics.js';
 import { assignmentsRouter } from './routes/assignments.js';
 import { attemptsRouter, studentRouter } from './routes/attempts.js';
@@ -19,7 +22,7 @@ import { profileRouter, usersRouter } from './routes/users.js';
 import { runPeriodicJobs } from './services/attempts.js';
 import { runScheduledBackup } from './services/backup.js';
 import { auditorReadOnly, authenticate } from './services/auth.js';
-import { syncSamples } from './services/samples.js';
+import { fillKnownSubjectNames, syncSamples } from './services/samples.js';
 import { seedDemo } from './seed.js';
 
 migrate();
@@ -27,6 +30,7 @@ if (config.seedDemo && get<{ c: number }>('SELECT COUNT(*) AS c FROM users')!.c 
   await seedDemo();
 }
 syncSamples();
+fillKnownSubjectNames();
 
 const app = express();
 app.set('trust proxy', config.trustProxy ? 1 : false);
@@ -38,7 +42,10 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", 'https://accounts.google.com/gsi/client'],
+        // 'wasm-unsafe-eval' lets the camera face tracker (MediaPipe, WebAssembly) run; it does not allow eval().
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'", 'https://accounts.google.com/gsi/client'],
+        workerSrc: ["'self'", 'blob:'],
+        mediaSrc: ["'self'", 'blob:'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/style', 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
@@ -74,6 +81,8 @@ api.use('/reports', reportsRouter);
 api.use('/audit', auditRouter);
 api.use('/notifications', notificationsRouter);
 api.use('/admin', adminRouter);
+api.use('/proctoring', proctoringRouter);
+api.use('/face', faceRouter);
 api.use('/search', searchRouter);
 api.use(() => {
   throw notFound();
@@ -123,4 +132,6 @@ backupTick();
 
 app.listen(config.port, () => {
   console.log(`ImtihonchiSI API: http://localhost:${config.port}`);
+  // Face ID models load in the background so the first face sign-in does not wait for them.
+  if (process.env.NODE_ENV !== 'test') warmUpFace();
 });

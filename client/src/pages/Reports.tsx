@@ -6,6 +6,7 @@ import { GroupSelect, PeriodSelect, usePeriod } from '../components/common';
 import { Button, Card, Field, Input, Select } from '../components/ui';
 import { PageHead } from '../components/ui';
 import { useI18n } from '../i18n';
+import { useSubjectName } from '../localize';
 
 function ReportCard({ icon, tone, title, text, children, onExport, disabled }: { icon: ReactNode; tone: string; title: string; text: string; children?: ReactNode; onExport: (format: 'xlsx' | 'csv') => void; disabled?: boolean }) {
   return (
@@ -33,6 +34,7 @@ function ReportCard({ icon, tone, title, text, children, onExport, disabled }: {
 }
 
 export function Reports() {
+  const sn = useSubjectName();
   const { t, lang } = useI18n();
   const me = useMe();
   const { period, setPeriod, from } = usePeriod('all');
@@ -60,7 +62,7 @@ export function Reports() {
               <option value="">{t('reports.chooseTest')}</option>
               {tests.data?.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {x.title} — {x.subject_name}
+                  {x.title} — {sn(x.subject_name)}
                 </option>
               ))}
             </Select>

@@ -22,11 +22,15 @@ import {
 import { notifyAdmins } from '../services/notify.js';
 import { accountsWithDemoPassword, forgetDemoPasswordCheck } from '../services/demo.js';
 import { issueOtp, verifyOtp } from '../services/otp.js';
+import { takeHeldFace } from '../services/face.js';
+import { clearFaceFailures, saveFace } from './face.js';
 
 export const authRouter = Router();
 
 const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 100, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'rate_limited' } });
-const otpLimiter = rateLimit({ windowMs: 10 * 60_000, limit: 6, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'rate_limited' } });
+// Real SMS: 6 codes per 10 minutes from one address. Test mode (codes shown on screen, no SMS sent): much more,
+// so that trying registration several times does not lock the developer out.
+const otpLimiter = rateLimit({ windowMs: 10 * 60_000, limit: () => (config.smsProvider === 'console' ? 100 : 6), standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'rate_limited' } });
 
 const phoneField = z
   .string()
@@ -56,6 +60,7 @@ authRouter.get('/config', async (_req, res) => {
     registrationEnabled: getSetting('registration_enabled') === '1',
     smsDevMode: config.smsProvider === 'console',
     minPasswordLength: Number(getSetting('min_password_length')) || 8,
+    faceLoginEnabled: getSetting('face_login_enabled') === '1',
     defaultLanguage: getSetting('default_language'),
     // Quick-login buttons disappear as soon as an account's demo password is changed.
     demoAccounts: devMode ? (await accountsWithDemoPassword()).map((a) => ({ role: a.role, login: a.phone, name: a.name })) : [],
@@ -89,12 +94,15 @@ authRouter.post('/register', authLimiter, async (req, res) => {
       code: codeField,
       remember: z.boolean().optional(),
       asTeacher: z.boolean().optional(),
+      // Face ID taken in the first step of registration (optional).
+      faceToken: z.string().regex(/^[0-9a-f]{32}$/).optional(),
     }),
     req.body,
   );
   checkPasswordPolicy(b.password);
   if (get('SELECT 1 FROM users WHERE phone = ?', b.phone)) throw conflict('phone_taken');
   verifyOtp(b.phone, 'register', b.code);
+  const face = b.faceToken ? takeHeldFace(b.faceToken) : null;
   const hash = await hashPassword(b.password);
   const t = now();
   const { id } = run(
@@ -109,7 +117,8 @@ authRouter.post('/register', authLimiter, async (req, res) => {
     t,
   );
   const actor = { id, role: 'student', name: `${b.firstName} ${b.lastName}` };
-  audit(req, 'user.register', { actor, entityType: 'user', entityId: id, metadata: { method: 'phone', asTeacher: !!b.asTeacher } });
+  if (face) saveFace(id, face);
+  audit(req, 'user.register', { actor, entityType: 'user', entityId: id, metadata: { method: 'phone', asTeacher: !!b.asTeacher, faceId: !!face } });
   if (b.asTeacher) notifyAdmins('teacher_request', { name: actor.name }, `/app/roles?user=${id}`);
   createSession(req, res, id, b.remember ?? true);
   audit(req, 'auth.login', { actor, entityType: 'user', entityId: id, metadata: { method: 'phone' } });
@@ -148,6 +157,7 @@ authRouter.post('/login', authLimiter, async (req, res) => {
     throw forbidden('account_blocked');
   }
   clearFailures(key);
+  clearFaceFailures(req);
   createSession(req, res, u.id, b.remember ?? false);
   audit(req, 'auth.login', { actor: actorOf(u), entityType: 'user', entityId: u.id, metadata: { method: isEmail ? 'email' : 'phone' } });
   res.json(meResponse(u.id));

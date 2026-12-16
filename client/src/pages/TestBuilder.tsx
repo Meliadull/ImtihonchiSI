@@ -8,10 +8,12 @@ import { RichText } from '../components/RichText';
 import { Badge, Button, Card, ErrorBox, Field, Input, Modal, PageHead, Select, Spinner, Textarea, ToggleRow, errorText, useAction, useToast } from '../components/ui';
 import { useI18n } from '../i18n';
 import type { QuestionType } from '../types';
+import { useSubjectName } from '../localize';
 
 interface QOption {
   text: string;
   isCorrect: boolean;
+  imageUrl?: string | null;
 }
 interface QDraft {
   key: string;
@@ -60,7 +62,7 @@ function questionErrors(q: QDraft): string[] {
   const e: string[] = [];
   if (!q.text.trim()) e.push('missing_question');
   if (!(q.score > 0)) e.push('invalid_score');
-  const filled = q.options.filter((o) => o.text.trim());
+  const filled = q.options.filter((o) => o.text.trim() || (q.type !== 'short_text' && o.imageUrl));
   const correct = filled.filter((o) => o.isCorrect).length;
   if (q.type === 'short_text') {
     if (!filled.length) e.push('need_accepted_answer');
@@ -85,6 +87,8 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
   const { t } = useI18n();
   const toast = useToast();
   const [uploading, setUploading] = useState(false);
+  /** Index of the option whose picture is being uploaded. */
+  const [uploadingOpt, setUploadingOpt] = useState<number | null>(null);
   const errors = showErrors ? questionErrors(q) : [];
   const set = (patchQ: Partial<QDraft>) => onChange({ ...q, ...patchQ });
   const setOpt = (i: number, o: Partial<QOption>) => set({ options: q.options.map((x, j) => (j === i ? { ...x, ...o } : x)) });
@@ -107,6 +111,18 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
       toast(errorText(t, e), 'error');
     } finally {
       setUploading(false);
+    }
+  };
+  const uploadOption = async (i: number, file?: File) => {
+    if (!file) return;
+    setUploadingOpt(i);
+    try {
+      const r = await api('/uploads/image', { body: { data: await fileToBase64(file) } });
+      setOpt(i, { imageUrl: r.url });
+    } catch (e) {
+      toast(errorText(t, e), 'error');
+    } finally {
+      setUploadingOpt(null);
     }
   };
   const binary = q.type === 'yes_no' || q.type === 'true_false';
@@ -190,7 +206,25 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
                     {t(`q.opt.${o.text}`)}
                   </div>
                 ) : (
-                  <Input value={o.text} placeholder={t('builder.optionPlaceholder', { l: LETTERS[i] })} onChange={(e) => setOpt(i, { text: e.target.value })} />
+                  <div className="opt-edit grow">
+                    <Input value={o.text} placeholder={t(o.imageUrl ? 'builder.optionCaptionPlaceholder' : 'builder.optionPlaceholder', { l: LETTERS[i] })} onChange={(e) => setOpt(i, { text: e.target.value })} />
+                    {o.imageUrl && (
+                      <span className="opt-thumb">
+                        <a href={o.imageUrl} target="_blank" rel="noreferrer">
+                          <img src={o.imageUrl} alt="" />
+                        </a>
+                        <button type="button" onClick={() => setOpt(i, { imageUrl: null })} aria-label={t('builder.removeImage')} title={t('builder.removeImage')}>
+                          <X size={12} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
+                {!binary && !o.imageUrl && (
+                  <label className="btn sm ghost icon" style={{ cursor: 'pointer' }} title={t('builder.addOptionImage')}>
+                    {uploadingOpt === i ? <Spinner /> : <ImageIcon />}
+                    <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden onChange={(e) => uploadOption(i, e.target.files?.[0])} />
+                  </label>
                 )}
                 <button type="button" className={`correct-toggle ${o.isCorrect ? 'on' : ''}`} onClick={() => markCorrect(i)}>
                   {o.isCorrect ? <CheckCircle2 /> : <Check />} {t('builder.correct')}
@@ -203,7 +237,7 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
               </div>
             ))}
             {!binary && q.options.length < 10 && (
-              <Button size="sm" variant="ghost" className="mt-sm" onClick={() => set({ options: [...q.options, { text: '', isCorrect: false }] })}>
+              <Button size="sm" variant="ghost" className="mt-sm" onClick={() => set({ options: [...q.options, { text: '', isCorrect: false, imageUrl: null }] })}>
                 <Plus /> {t('builder.addOption')}
               </Button>
             )}
@@ -230,6 +264,7 @@ export function TestBuilder() {
   const toast = useToast();
   const me = useMe();
   const subjects = useSubjects(me.role === 'teacher');
+  const sn = useSubjectName();
   const groups = useGroups();
   const existing = useApi<any>(id ? `/tests/${id}` : null);
   const [step, setStep] = useState(0);
@@ -286,7 +321,7 @@ export function TestBuilder() {
             imageUrl: q.image_url,
             explanation: q.explanation,
             score: q.score,
-            options: q.options.map((o: any) => ({ text: o.text, isCorrect: !!o.is_correct })),
+            options: q.options.map((o: any) => ({ text: o.text, isCorrect: !!o.is_correct, imageUrl: o.image_url ?? null })),
           }))
         : [blankQuestion()],
     );
@@ -335,7 +370,7 @@ export function TestBuilder() {
       imageUrl: q.imageUrl,
       explanation: q.explanation,
       score: Number(q.score),
-      options: q.options.map((o) => ({ text: o.text.trim(), isCorrect: o.isCorrect })),
+      options: q.options.map((o) => ({ text: o.text.trim(), isCorrect: o.isCorrect, imageUrl: o.imageUrl ?? null })),
     }));
 
   /** Saves the test and returns its id (or undefined on failure). */
@@ -446,7 +481,7 @@ export function TestBuilder() {
               <Select value={meta.subjectId} onChange={(e) => setM({ subjectId: Number(e.target.value) })}>
                 {subjectOptions.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {sn(s.name)}
                   </option>
                 ))}
               </Select>
@@ -584,7 +619,7 @@ export function TestBuilder() {
             <dd>{meta.title || '—'}</dd>
             <dt>{t('common.subject')}</dt>
             <dd>
-              {subject?.name}
+              {sn(subject?.name)}
               {meta.topic ? ` · ${meta.topic}` : ''}
             </dd>
             <dt>{t('common.questions')}</dt>
@@ -634,6 +669,7 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
   const nav = useNavigate();
   const me = useMe();
   const subjects = useSubjects(me.role === 'teacher');
+  const sn = useSubjectName();
   const [preview, setPreview] = useState<any>(null);
   const [fileName, setFileName] = useState('');
   const [title, setTitle] = useState('');
@@ -711,7 +747,7 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
                 <Select value={subjectId} onChange={(e) => setSubjectId(Number(e.target.value))}>
                   {subjects.data?.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name}
+                      {sn(s.name)}
                     </option>
                   ))}
                 </Select>

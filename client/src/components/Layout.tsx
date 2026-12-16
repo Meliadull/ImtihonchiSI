@@ -24,6 +24,7 @@ import {
   User as UserIcon,
   UserCog,
   Users,
+  ShieldBan,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -34,6 +35,7 @@ import { ThemeToggle } from '../theme';
 import type { Role } from '../types';
 import { Logo } from './Logo';
 import { Avatar } from './ui';
+import { Subj } from './common';
 
 interface NavItem {
   to: string;
@@ -61,6 +63,7 @@ const I = {
   myTests: <ClipboardList />,
   bell: <Bell />,
   profile: <UserIcon />,
+  restrictions: <ShieldBan />,
 };
 
 export const NAV: Record<Role, NavItem[]> = {
@@ -70,6 +73,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/app/practice', key: 'nav.practice', icon: <BookOpenCheck /> },
     { to: '/app/results', key: 'nav.results', icon: I.results },
     { to: '/app/history', key: 'nav.history', icon: I.history },
+    { to: '/app/restrictions', key: 'nav.restrictions', icon: I.restrictions },
     { to: '/app/notifications', key: 'nav.notifications', icon: I.bell },
     { to: '/app/profile', key: 'nav.profile', icon: I.profile },
   ],
@@ -88,6 +92,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/app/analytics', key: 'nav.analytics', icon: I.analytics },
     { to: '/app/reports', key: 'nav.reports', icon: I.reports },
     { to: '/app/audit', key: 'nav.audit', icon: I.audit },
+    { to: '/app/restrictions', key: 'nav.restrictions', icon: I.restrictions },
   ],
   admin: [
     { to: '/app', key: 'nav.dashboard', icon: I.dash, end: true },
@@ -115,6 +120,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/app/analytics', key: 'nav.analytics', icon: I.analytics },
     { to: '/app/reports', key: 'nav.reports', icon: I.reports },
     { to: '/app/audit', key: 'nav.audit', icon: I.audit },
+    { to: '/app/restrictions', key: 'nav.restrictions', icon: I.restrictions },
   ],
 };
 
@@ -183,13 +189,13 @@ function GlobalSearch() {
           {res.tests.length > 0 && <div className="grp">{t('search.tests')}</div>}
           {res.tests.map((x: any) => (
             <Link key={`t${x.id}`} to={me.role === 'student' ? '/app/my-tests' : `/app/tests/${x.id}`}>
-              {x.title} <span className="small muted">· {x.subject_name}</span>
+              {x.title} <span className="small muted">· <Subj name={x.subject_name} /></span>
             </Link>
           ))}
           {res.subjects.length > 0 && <div className="grp">{t('search.subjects')}</div>}
           {res.subjects.map((s: any) => (
             <Link key={`s${s.id}`} to={me.role === 'student' ? '/app/my-tests' : '/app/subjects'}>
-              {s.name}
+              <Subj name={s.name} />
             </Link>
           ))}
         </div>

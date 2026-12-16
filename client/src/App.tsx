@@ -23,6 +23,7 @@ import { StudentCard, Students } from './pages/students';
 import { Practice, PracticeRequests } from './pages/Practice';
 import { Samples } from './pages/Samples';
 import { Subjects } from './pages/Subjects';
+import { RestrictionsPage } from './pages/Restrictions';
 import { TakeTest } from './pages/TakeTest';
 import { TeacherDashboard } from './pages/TeacherDashboard';
 import { TestBuilder } from './pages/TestBuilder';
@@ -102,6 +103,7 @@ export function App() {
         <Route path="users/:id" element={<Only roles={['admin', 'auditor']}><UserDetail /></Only>} />
         <Route path="roles" element={<Only roles={['admin', 'auditor']}><Roles /></Only>} />
         <Route path="settings" element={<Only roles={['admin', 'auditor']}><SettingsPage /></Only>} />
+        <Route path="restrictions" element={<RestrictionsPage />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="profile" element={<Profile />} />
         <Route path="*" element={<Empty title={t('errors.not_found')} />} />

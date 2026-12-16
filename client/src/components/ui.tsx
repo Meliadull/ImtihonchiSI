@@ -1,4 +1,4 @@
-import { AlertCircle, ChevronLeft, ChevronRight, Inbox, X } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, Eye, EyeOff, Inbox, X } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -113,7 +113,25 @@ export function Field({ label, hint, error, children, className }: { label?: Rea
   );
 }
 
-export const Input = ({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) => <input className={cx('input', className)} {...p} />;
+export function Input({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) {
+  if (p.type === 'password') return <PasswordInput className={className} {...p} />;
+  return <input className={cx('input', className)} {...p} />;
+}
+
+/** A password box with an eye button: one click shows the text, the next hides it again. */
+function PasswordInput({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) {
+  const { t } = useI18n();
+  const [shown, setShown] = useState(false);
+  const label = t(shown ? 'common.hidePassword' : 'common.showPassword');
+  return (
+    <span className="pw-wrap">
+      <input {...p} className={cx('input', className)} type={shown ? 'text' : 'password'} />
+      <button type="button" className="pw-eye" onClick={() => setShown((v) => !v)} aria-label={label} title={label} aria-pressed={shown} tabIndex={-1} disabled={p.disabled}>
+        {shown ? <EyeOff /> : <Eye />}
+      </button>
+    </span>
+  );
+}
 export const Textarea = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea className={cx('textarea', className)} {...p} />;
 export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) => (
   <select className={cx('select', className)} {...p}>

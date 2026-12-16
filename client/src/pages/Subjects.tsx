@@ -5,23 +5,26 @@ import { useMe } from '../auth';
 import { matchesSearch, ResetFilters, useSubjects } from '../components/common';
 import { Button, Card, Check, Confirm, Empty, Field, Input, Loader, Modal, PageHead, PctBadge, Select, Textarea, useAction } from '../components/ui';
 import { useI18n } from '../i18n';
-import { useSubjectName } from '../localize';
+import { refreshSubjectNames, useSubjectName } from '../localize';
 import type { Subject } from '../types';
 
 function SubjectForm({ subject, onClose, onDone }: { subject?: Subject; onClose: () => void; onDone: () => void }) {
   const { t } = useI18n();
   const me = useMe();
   const [name, setName] = useState(subject?.name ?? '');
+  const [nameUz, setNameUz] = useState(subject?.name_uz ?? '');
+  const [nameRu, setNameRu] = useState(subject?.name_ru ?? '');
   const [description, setDescription] = useState(subject?.description ?? '');
   const teachers = useApi<any>(me.role === 'admin' ? '/users' : null, { role: 'teacher', pageSize: 200 });
   const [teacherIds, setTeacherIds] = useState<number[] | null>(null);
   const { busy, run } = useAction();
   const submit = async () => {
-    const body = { name, description };
+    const body = { name, description, name_uz: nameUz, name_ru: nameRu };
     const ok = await run(async () => {
       const r = subject ? await patch(`/subjects/${subject.id}`, body) : await api('/subjects', { body });
       const sid = subject?.id ?? r.id;
       if (teacherIds && me.role === 'admin') await put(`/subjects/${sid}/teachers`, { userIds: teacherIds });
+      refreshSubjectNames();
       return true;
     }, t('common.saved'));
     if (ok) onDone();
@@ -44,6 +47,14 @@ function SubjectForm({ subject, onClose, onDone }: { subject?: Subject; onClose:
         <Field label={t('subjects.name')}>
           <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </Field>
+        <div className="grid g2" style={{ gap: 14 }}>
+          <Field label={t('subjects.nameUz')} hint={t('subjects.nameLangHint')}>
+            <Input value={nameUz} onChange={(e) => setNameUz(e.target.value)} placeholder={name} maxLength={80} />
+          </Field>
+          <Field label={t('subjects.nameRu')}>
+            <Input value={nameRu} onChange={(e) => setNameRu(e.target.value)} placeholder={name} maxLength={80} />
+          </Field>
+        </div>
         <Field label={t('builder.description')}>
           <Textarea value={description} onChange={(e) => setDescription(e.target.value)} style={{ minHeight: 60 }} />
         </Field>
@@ -68,6 +79,7 @@ function SubjectForm({ subject, onClose, onDone }: { subject?: Subject; onClose:
 
 /** The teacher of a subject maintains its topics (suggested when creating tests, used for weak-topic analytics). */
 function TopicsForm({ subject, onClose, onDone }: { subject: Subject; onClose: () => void; onDone: () => void }) {
+  const sn = useSubjectName();
   const { t } = useI18n();
   const [topics, setTopics] = useState<string[]>(subject.topics);
   const [topic, setTopic] = useState('');
@@ -79,7 +91,7 @@ function TopicsForm({ subject, onClose, onDone }: { subject: Subject; onClose: (
   };
   return (
     <Modal
-      title={`${t('subjects.topics')}: ${subject.name}`}
+      title={`${t('subjects.topics')}: ${sn(subject.name)}`}
       onClose={onClose}
       footer={
         <>

@@ -39,6 +39,14 @@ export interface AttemptRow {
   duration_sec: number | null;
   passed: number | null;
   finish_reason: string | null;
+  violation?: string | null;
+  violation_detail?: string | null;
+  warning?: string | null;
+  warning_detail?: string | null;
+  warned_at?: string | null;
+  face_verified_at?: string | null;
+  face_failures?: number;
+  proctor_rules?: string | null;
   question_order: string;
   option_order: string;
 }
@@ -109,7 +117,9 @@ export function studentStatus(r: {
 }
 
 /** Scores and closes an attempt; idempotent. Returns true if the attempt was finalized by this call. */
-export function finalizeAttempt(attemptId: number, reason: 'manual' | 'timeout' | 'deadline'): boolean {
+export type FinishReason = 'manual' | 'timeout' | 'deadline' | 'violation';
+
+export function finalizeAttempt(attemptId: number, reason: FinishReason, violation?: string): boolean {
   const done = tx(() => {
     const at = get<AttemptRow>('SELECT * FROM attempts WHERE id = ?', attemptId);
     if (!at || at.status !== 'in_progress') return null;
@@ -153,11 +163,11 @@ export function finalizeAttempt(attemptId: number, reason: 'manual' | 'timeout' 
     }
     score = Math.round(score * 100) / 100;
     const pct = max > 0 ? Math.round((score / max) * 1000) / 10 : 0;
-    const completedAt = reason === 'manual' ? t : at.deadline_at < t ? at.deadline_at : t;
+    const completedAt = reason === 'manual' || reason === 'violation' ? t : at.deadline_at < t ? at.deadline_at : t;
     const duration = Math.max(0, Math.round((Date.parse(completedAt) - Date.parse(at.started_at)) / 1000));
     run(
       `UPDATE attempts SET status = 'completed', completed_at = ?, score = ?, max_score = ?, percentage = ?,
-         correct_count = ?, wrong_count = ?, skipped_count = ?, duration_sec = ?, passed = ?, finish_reason = ?
+         correct_count = ?, wrong_count = ?, skipped_count = ?, duration_sec = ?, passed = ?, finish_reason = ?, violation = ?
        WHERE id = ?`,
       completedAt,
       score,
@@ -169,6 +179,7 @@ export function finalizeAttempt(attemptId: number, reason: 'manual' | 'timeout' 
       duration,
       pct >= asg.pass_score,
       reason,
+      violation ?? null,
       at.id,
     );
     return { at, asg, test, pct };
@@ -185,11 +196,16 @@ export function finalizeAttempt(attemptId: number, reason: 'manual' | 'timeout' 
     actor: { id: student.id, role: student.role, name: studentName },
     entityType: 'attempt',
     entityId: at.id,
-    metadata: { testId: at.test_id, reason, percentage: pct },
+    metadata: { testId: at.test_id, reason, percentage: pct, ...(violation ? { violation } : {}) },
   });
   // Practice on the sample bank is private to the student: no teacher notifications.
   if (test.is_sample) return true;
-  notify(test.teacher_id, 'attempt_completed', { student: studentName, test: test.title, percentage: pct }, `/app/tests/${at.test_id}`);
+  notify(
+    test.teacher_id,
+    reason === 'violation' ? 'attempt_violation' : 'attempt_completed',
+    { student: studentName, test: test.title, percentage: pct },
+    reason === 'violation' ? `/app/attempts/${at.id}/result` : `/app/tests/${at.test_id}`,
+  );
 
   if (asg.group_id) {
     const targeted = assignmentStudentIds(asg).length;

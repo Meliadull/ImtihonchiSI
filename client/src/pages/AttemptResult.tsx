@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, EyeOff, Info, MinusCircle, RotateCcw, Trophy, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, EyeOff, Info, MinusCircle, RotateCcw, ShieldAlert, Trophy, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, useApi } from '../api';
@@ -9,6 +9,7 @@ import { RichText } from '../components/RichText';
 import { Badge, Button, Card, Field, Input, Loader, Modal, PageHead, Textarea, useAction } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 import { useLoc, useSubjectName } from '../localize';
+import { violationText } from '../proctoring';
 
 function ReviewItem({ q, n }: { q: any; n: number }) {
   const { t } = useI18n();
@@ -45,7 +46,7 @@ function ReviewItem({ q, n }: { q: any; n: number }) {
             <div key={o.id} className={`answer-opt ${o.is_correct ? 'correct' : chosen(o.id) ? 'wrong' : ''}`} style={{ cursor: 'default' }}>
               <input type={q.type === 'multiple' ? 'checkbox' : 'radio'} readOnly checked={chosen(o.id)} />
               <span className="grow">
-                <OptionText type={q.type} text={tr(o)} />
+                <OptionText type={q.type} text={tr(o)} image={o.image_url} />
               </span>
               {o.is_correct && <Badge tone="green">{t('result.correctAnswer')}</Badge>}
             </div>
@@ -111,6 +112,7 @@ export function AttemptResult() {
   const state = useApi(`/attempts/${id}/result`);
   const [review, setReview] = useState(me.role !== 'student');
   const [adjust, setAdjust] = useState(false);
+  const reasonText = (type: string, detail?: string | null) => violationText(t, type, detail);
 
   return (
     <Loader state={state}>
@@ -131,13 +133,28 @@ export function AttemptResult() {
           <div className="card center" style={{ maxWidth: 720, margin: '0 auto', padding: '32px 24px' }}>
             {me.role === 'student' && (
               <>
-                <div style={{ fontSize: 44 }}>{r.show_result ? (r.passed ? '🏆' : '📘') : '✅'}</div>
-                <h1>{t('result.finished')}</h1>
+                <div style={{ fontSize: 44 }}>{r.violation ? '⛔' : r.show_result ? (r.passed ? '🏆' : '📘') : '✅'}</div>
+                <h1>{r.violation ? t('result.violationTitle') : t('result.finished')}</h1>
                 <p className="muted" style={{ marginTop: 6 }}>
                   {sn(r.test.subject)} — {tr(r.test, 'title')}
                 </p>
-                {loc.state?.auto && <div className="alert warning" style={{ justifyContent: 'center' }}>{t('result.autoFinished')}</div>}
+                {loc.state?.auto && !r.violation && <div className="alert warning" style={{ justifyContent: 'center' }}>{t('result.autoFinished')}</div>}
               </>
+            )}
+            {r.violation && (
+              <div className="alert error" style={{ textAlign: 'left' }}>
+                <ShieldAlert />
+                <div>
+                  <b>{t(me.role === 'student' ? 'result.violationText' : 'result.violationStaff')}</b>
+                  <div>{t('result.violationReason', { reason: reasonText(r.violation, r.violation_detail) })}</div>
+                  {r.warning && <div>{t('result.warningGiven', { reason: reasonText(r.warning, r.warning_detail) })}</div>}
+                </div>
+              </div>
+            )}
+            {!r.violation && r.warning && (
+              <div className="alert warning" style={{ textAlign: 'left' }}>
+                <ShieldAlert /> {t('result.warningGiven', { reason: reasonText(r.warning, r.warning_detail) })}
+              </div>
             )}
             {r.show_result ? (
               <>

@@ -21,10 +21,17 @@ export function optionText(t: TFn, type: QuestionType, text: string) {
   return (type === 'yes_no' || type === 'true_false') && BOOL_TOKENS.has(text) ? t(`q.opt.${text}`) : text;
 }
 
-export function OptionText({ type, text }: { type: QuestionType; text: string }) {
+export function OptionText({ type, text, image }: { type: QuestionType; text: string; image?: string | null }) {
   const { t } = useI18n();
   const s = optionText(t, type, text);
-  return s === text ? <RichText text={text} inline /> : <span>{s}</span>;
+  const body = s === text ? (text ? <RichText text={text} inline /> : null) : <span>{s}</span>;
+  if (!image) return body;
+  return (
+    <span className="opt-content">
+      <img className="opt-image" src={image} alt="" loading="lazy" />
+      {body}
+    </span>
+  );
 }
 
 /** All subjects, or (mine) only those an administrator assigned to the current teacher. */
@@ -112,13 +119,20 @@ export function distinct(values: (string | null | undefined)[]) {
 }
 
 /** A select over plain string options with an "all" entry. */
-export function ValueSelect({ value, onChange, options, allLabel, label }: { value: string; onChange: (v: string) => void; options: string[]; allLabel: string; label?: string }) {
+/** A subject name in the interface language (subjects are stored under one name, with uz/ru translations). */
+export function Subj({ name }: { name: string | null | undefined }) {
+  const sn = useSubjectName();
+  return <>{sn(name)}</>;
+}
+
+export function ValueSelect({ value, onChange, options, allLabel, label, subjects }: { value: string; onChange: (v: string) => void; options: string[]; allLabel: string; label?: string; subjects?: boolean }) {
+  const sn = useSubjectName();
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label ?? allLabel}>
       <option value="">{allLabel}</option>
       {options.map((o) => (
         <option key={o} value={o}>
-          {o}
+          {subjects ? sn(o) : o}
         </option>
       ))}
     </Select>

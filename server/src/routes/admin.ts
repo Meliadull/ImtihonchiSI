@@ -137,6 +137,7 @@ const settingsBody = z.object({
   default_pass_score: z.string().regex(/^\d+$/).refine((v) => +v >= 0 && +v <= 100),
   session_days: z.string().regex(/^\d+$/).refine((v) => +v >= 1 && +v <= 90),
   show_rating: z.enum(['0', '1']),
+  face_login_enabled: z.enum(['0', '1']),
 });
 
 adminRouter.put('/settings', requireRole('admin'), (req, res) => {

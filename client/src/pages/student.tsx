@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api, useApi } from '../api';
 import { useMe } from '../auth';
 import { TrendChart } from '../components/charts';
-import { distinct, matchesSearch, ResetFilters, ValueSelect } from '../components/common';
+import { distinct, matchesSearch, ResetFilters, Subj, ValueSelect } from '../components/common';
 import { Badge, Button, Card, Empty, ErrorBox, Input, Loader, Modal, PageHead, PctBadge, Select, Stat, Tabs, type Tone } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 import { useLoc, useSubjectName } from '../localize';
@@ -68,7 +68,7 @@ export function StartTestModal({ a, onClose }: { a: MyAssignment; onClose: () =>
     >
       <dl className="kv">
         <dt>{t('common.subject')}</dt>
-        <dd>{a.subject_name}</dd>
+        <dd><Subj name={a.subject_name} /></dd>
         <dt>{t('common.questions')}</dt>
         <dd>{a.question_count}</dd>
         <dt>{t('common.duration')}</dt>
@@ -247,7 +247,7 @@ export function MyTests() {
               {all.length > 0 && (
                 <div className="filters">
                   <Input className="search-input" placeholder={t('filters.searchTests')} value={search} onChange={(e) => setSearch(e.target.value)} />
-                  <ValueSelect value={subject} onChange={setSubject} options={distinct(all.map((a) => a.subject_name))} allLabel={t('filters.allSubjects')} />
+                  <ValueSelect value={subject} onChange={setSubject} options={distinct(all.map((a) => a.subject_name))} allLabel={t('filters.allSubjects')} subjects />
                   <ResetFilters
                     active={active}
                     onReset={() => {
@@ -332,7 +332,7 @@ export function MyResults() {
               {completed.length > 0 && (
                 <div className="filters" style={{ marginBottom: 0 }}>
                   <Input className="search-input" placeholder={t('filters.searchTests')} value={search} onChange={(e) => setSearch(e.target.value)} />
-                  <ValueSelect value={subject} onChange={setSubject} options={distinct(completed.map((a) => a.subject_name))} allLabel={t('filters.allSubjects')} />
+                  <ValueSelect value={subject} onChange={setSubject} options={distinct(completed.map((a) => a.subject_name))} allLabel={t('filters.allSubjects')} subjects />
                   <Select value={outcome} onChange={(e) => setOutcome(e.target.value)} aria-label={t('common.result')}>
                     <option value="">{t('results.anyStatus')}</option>
                     <option value="passed">{t('result.passed')}</option>
@@ -414,7 +414,7 @@ export function History() {
               {all.length > 0 && (
                 <div className="filters">
                   <Input className="search-input" placeholder={t('filters.searchTests')} value={search} onChange={(e) => setSearch(e.target.value)} />
-                  <ValueSelect value={subject} onChange={setSubject} options={distinct(all.map((a) => a.subject_name))} allLabel={t('filters.allSubjects')} />
+                  <ValueSelect value={subject} onChange={setSubject} options={distinct(all.map((a) => a.subject_name))} allLabel={t('filters.allSubjects')} subjects />
                   <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label={t('common.status')}>
                     <option value="">{t('results.anyStatus')}</option>
                     {distinct(all.map(reason)).map((r) => (
@@ -465,7 +465,7 @@ export function History() {
                               {a.status === 'in_progress' ? (
                                 <Badge tone="purple">{t('student.inProgress')}</Badge>
                               ) : (
-                                <Badge tone="gray">{t(`finish.${a.finish_reason ?? 'manual'}`)}</Badge>
+                                <Badge tone={a.finish_reason === 'violation' ? 'red' : 'gray'}>{t(`finish.${a.finish_reason ?? 'manual'}`)}</Badge>
                               )}
                             </td>
                           </tr>

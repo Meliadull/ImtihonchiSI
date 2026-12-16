@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { downloadUrl, useApi } from '../api';
 import { useMe } from '../auth';
 import { Bars, DistributionDonut, TrendChart } from '../components/charts';
-import { GroupSelect, PeriodSelect, ResetFilters, SubjectSelect, TeacherSelect, usePeriod } from '../components/common';
+import { GroupSelect, PeriodSelect, ResetFilters, Subj, SubjectSelect, TeacherSelect, usePeriod } from '../components/common';
 import { Button, Card, Empty, Loader, PageHead, PctBadge, Stat } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 
@@ -74,7 +74,7 @@ export function Analytics() {
                       <div className="grow">
                         <div className="bold">{x.topic}</div>
                         <div className="small muted">
-                          {x.subject_name} · {t('analytics.avgResultN', { n: x.value })}
+                          <Subj name={x.subject_name} /> · {t('analytics.avgResultN', { n: x.value })}
                         </div>
                       </div>
                       {x.delta != null && (

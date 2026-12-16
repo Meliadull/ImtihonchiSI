@@ -9,6 +9,8 @@ import { Picker } from '../components/Picker';
 import { Avatar, Badge, Button, Card, Check, Confirm, Empty, ErrorBox, Field, Input, Loader, Modal, PageHead, Pager, Select, Stat, Tabs, ToggleRow, useAction } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 import type { Role } from '../types';
+import { useSubjectName } from '../localize';
+import { RestrictionsPanel } from './Restrictions';
 
 const ROLES: Role[] = ['student', 'teacher', 'admin', 'auditor'];
 const ROLE_TONE = { student: 'blue', teacher: 'purple', admin: 'red', auditor: 'orange' } as const;
@@ -199,7 +201,8 @@ function DutiesFields({
   const { t } = useI18n();
   const subjects = useSubjects();
   const groups = useGroups();
-  const subjectOptions = (subjects.data ?? []).map((x) => ({ value: x.id, label: x.name }));
+  const sn = useSubjectName();
+  const subjectOptions = (subjects.data ?? []).map((x) => ({ value: x.id, label: sn(x.name) }));
   const groupOptions = (groups.data ?? []).map((g) => ({ value: g.id, label: g.name, hint: g.academic_year }));
   if (role === 'teacher') {
     return (
@@ -292,6 +295,14 @@ function AssignDutiesModal({ initialUserId, onClose, onDone }: { initialUserId?:
   const d = useDutiesState(x);
   const [confirm, setConfirm] = useState(false);
   const { busy, run } = useAction();
+  // Contacts can be corrected here too (a student cannot change their own phone number).
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  useEffect(() => {
+    setPhone(x?.phone ?? '');
+    setEmail(x?.email ?? '');
+  }, [x]);
+  const contactsChanged = !!x && (phone.trim() !== (x.phone ?? '') || email.trim() !== (x.email ?? ''));
 
   const userOptions = (users.data?.items ?? [])
     .filter((u: any) => u.id !== me.id)
@@ -303,6 +314,9 @@ function AssignDutiesModal({ initialUserId, onClose, onDone }: { initialUserId?:
 
   const save = async () => {
     const ok = await run(async () => {
+      if (contactsChanged) {
+        await patch(`/users/${x.id}`, { firstName: x.first_name, lastName: x.last_name, phone: phone.trim() || null, email: email.trim() || null });
+      }
       await saveDuties(x, d.role, d.subjectIds, d.groupIds);
       return true;
     }, t('common.saved'));
@@ -350,10 +364,11 @@ function AssignDutiesModal({ initialUserId, onClose, onDone }: { initialUserId?:
             <Field label={t('users.role')}>
               <RoleSelect value={d.role} onChange={d.setRole} />
             </Field>
-            <Field label={t('users.contacts')}>
-              <div className="input" style={{ display: 'flex', alignItems: 'center', background: 'var(--surface-2)', color: 'var(--muted)' }}>
-                <span className="ellipsis">{[x.phone, x.email].filter(Boolean).join(' · ') || '—'}</span>
-              </div>
+            <Field label={t('auth.phone')}>
+              <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+998 90 123 45 67" autoComplete="off" />
+            </Field>
+            <Field label="Email">
+              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
             </Field>
             <DutiesFields role={d.role} subjectIds={d.subjectIds} groupIds={d.groupIds} onSubjects={d.setSubjectIds} onGroups={d.setGroupIds} />
           </>
@@ -484,6 +499,7 @@ export function Users() {
 
 /** Read-only summary on the account card; roles and duties are edited in the Roles section. */
 function RoleSummaryCard({ x, canEdit }: { x: any; canEdit: boolean }) {
+  const sn = useSubjectName();
   const { t } = useI18n();
   const led = x.groups.filter((g: any) => g.relation === 'teacher');
   const member = x.groups.filter((g: any) => g.relation === 'student');
@@ -499,7 +515,7 @@ function RoleSummaryCard({ x, canEdit }: { x: any; canEdit: boolean }) {
           {x.role === 'teacher' ? (
             <>
               <dt>{t('users.subjectsTaught')}</dt>
-              <dd>{names(x.subjects ?? [], t('roles.noSubjects'))}</dd>
+              <dd>{names((x.subjects ?? []).map((v: any) => ({ ...v, name: sn(v.name) })), t('roles.noSubjects'))}</dd>
               <dt>{t('users.groupsLed')}</dt>
               <dd>{names(led, t('roles.noGroups'))}</dd>
             </>
@@ -528,7 +544,7 @@ export function UserDetail() {
   const activity = useApi<any[]>(`/users/${id}/activity`);
   const [editing, setEditing] = useState(false);
   const [temp, setTemp] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<null | { kind: 'status'; status: string } | { kind: 'reset' }>(null);
+  const [confirm, setConfirm] = useState<null | { kind: 'status'; status: string } | { kind: 'reset' } | { kind: 'face' }>(null);
   const isAdmin = me.role === 'admin';
   const self = Number(id) === me.id;
 
@@ -588,6 +604,17 @@ export function UserDetail() {
                 <dd>{x.email ?? '—'}</dd>
                 <dt>Google</dt>
                 <dd>{x.has_google ? t('common.yes') : t('common.no')}</dd>
+                <dt>Face ID</dt>
+                <dd>
+                  <span className="row gap-sm">
+                    {x.has_face ? t('face.on') : t('face.off')}
+                    {x.has_face && isAdmin && (
+                      <Button size="sm" variant="danger-ghost" onClick={() => setConfirm({ kind: 'face' })}>
+                        {t('face.reset')}
+                      </Button>
+                    )}
+                  </span>
+                </dd>
                 <dt>{t('nav.groups')}</dt>
                 <dd>{x.groups.map((g: any) => g.name).join(', ') || '—'}</dd>
                 <dt>{t('profile.registered')}</dt>
@@ -642,12 +669,13 @@ export function UserDetail() {
           )}
           {confirm && (
             <Confirm
-              danger={confirm.kind === 'status' && confirm.status !== 'active'}
-              title={confirm.kind === 'reset' ? t('users.resetAccess') : t(`users.statusTitle.${confirm.status}`)}
-              text={confirm.kind === 'reset' ? t('users.resetText') : t(`users.statusText.${confirm.status}`)}
+              danger={confirm.kind === 'face' || (confirm.kind === 'status' && confirm.status !== 'active')}
+              title={confirm.kind === 'reset' ? t('users.resetAccess') : confirm.kind === 'face' ? t('face.reset') : t(`users.statusTitle.${confirm.status}`)}
+              text={confirm.kind === 'reset' ? t('users.resetText') : confirm.kind === 'face' ? t('face.resetText') : t(`users.statusText.${confirm.status}`)}
               onClose={() => setConfirm(null)}
               onConfirm={async () => {
-                if (confirm.kind === 'reset') {
+                if (confirm.kind === 'face') await del(`/face/users/${x.id}`);
+                else if (confirm.kind === 'reset') {
                   const r = await api(`/users/${x.id}/reset-password`, { method: 'POST' });
                   setTemp(r.tempPassword);
                 } else await patch(`/users/${x.id}/status`, { status: confirm.status });
@@ -708,6 +736,7 @@ export function Roles() {
     ...ROLES.map((r) => ({ id: r, label: t(`role.${r}`), tone: ROLE_TONE[r], n: counts?.[r] })),
     { id: 'requests', label: t('users.teacherRequests'), tone: 'orange', n: counts?.requests },
   ];
+  const sn = useSubjectName();
   const chips = (list: any[], empty: string, warn: boolean) =>
     list.length ? (
       <div className="chip-list">
@@ -820,7 +849,7 @@ export function Roles() {
                                     {isTeacherRequest(u) && <Badge tone="orange">{t('users.teacherRequest')}</Badge>}
                                   </div>
                                 </td>
-                                <td>{u.role === 'teacher' ? chips(u.subjects, t('roles.noSubjects'), true) : <span className="faint">—</span>}</td>
+                                <td>{u.role === 'teacher' ? chips(u.subjects.map((v: any) => ({ ...v, name: sn(v.name) })), t('roles.noSubjects'), true) : <span className="faint">—</span>}</td>
                                 <td>{hasDuties ? chips(groups, t('roles.noGroups'), true) : <span className="faint">—</span>}</td>
                                 {isAdmin && (
                                   <td className="right">
@@ -1085,20 +1114,34 @@ export function SettingsPage() {
   }, [state.data]);
   const set = (k: string, v: string) => setS((x) => ({ ...x!, [k]: v }));
   const bool = (k: string) => s?.[k] === '1';
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'restrictions' ? 'restrictions' : 'general';
   return (
     <>
       <PageHead
         title={t('nav.settings')}
-        subtitle={t('settings.subtitle')}
+        subtitle={tab === 'general' ? t('settings.subtitle') : t('proctor.subtitle')}
         actions={
-          !readOnly && (
+          !readOnly && tab === 'general' && (
             <Button variant="primary" loading={busy} onClick={() => run(() => put('/admin/settings', s), t('common.saved')).then((r) => r && state.setData(r))}>
               {t('common.save')}
             </Button>
           )
         }
       />
-      {s ? (
+      <Tabs
+        tabs={[
+          { id: 'general', label: t('settings.tabGeneral') },
+          { id: 'restrictions', label: t('proctor.title') },
+        ]}
+        value={tab}
+        onChange={(v) => setParams(v === 'general' ? {} : { tab: v }, { replace: true })}
+      />
+      {/* Both stay mounted so unconfirmed restriction changes survive a tab switch. */}
+      <div style={{ display: tab === 'restrictions' ? undefined : 'none' }}>
+        <RestrictionsPanel />
+      </div>
+      {tab !== 'general' ? null : s ? (
         <div className="grid g2">
           <Card title={t('settings.general')}>
             <fieldset disabled={readOnly} style={{ border: 'none', padding: 0, margin: 0 }} className="stack">
@@ -1124,6 +1167,7 @@ export function SettingsPage() {
               <div>
                 <ToggleRow title={t('settings.registration')} hint={t('settings.registrationHint')} checked={bool('registration_enabled')} onChange={(v) => set('registration_enabled', v ? '1' : '0')} disabled={readOnly} />
                 <ToggleRow title={t('settings.google')} checked={bool('google_auth_enabled')} onChange={(v) => set('google_auth_enabled', v ? '1' : '0')} disabled={readOnly} />
+                <ToggleRow title={t('settings.faceLogin')} hint={t('settings.faceLoginHint')} checked={bool('face_login_enabled')} onChange={(v) => set('face_login_enabled', v ? '1' : '0')} disabled={readOnly} />
               </div>
               <Field label={t('settings.minPassword')}>
                 <Input type="number" min={6} max={64} value={s.min_password_length} onChange={(e) => set('min_password_length', e.target.value)} />

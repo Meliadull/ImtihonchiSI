@@ -53,7 +53,7 @@ function SamplePreview({ id, onClose, onCopy, canCopy, busy }: { id: number; onC
                     <div key={o.id} className="row gap-sm small" style={{ padding: '3px 0' }}>
                       {o.is_correct ? <CheckCircle2 size={15} color="var(--green)" /> : <span style={{ width: 15 }} />}
                       <b className="muted">{'ABCDEFGH'[j]})</b>
-                      <OptionText type={q.type} text={tr(o)} />
+                      <OptionText type={q.type} text={tr(o)} image={o.image_url} />
                     </div>
                   ))}
                 </div>
