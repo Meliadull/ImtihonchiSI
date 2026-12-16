@@ -144,7 +144,7 @@ function QuestionEditor({ q, n, total, onChange, onRemove, onMove, onDuplicate, 
   const binary = q.type === 'yes_no' || q.type === 'true_false';
 
   return (
-    <div className={`q-card ${errors.length ? 'error' : ''}`}>
+    <div className={`q-card ${errors.length ? 'error' : ''}`} id={`q-${q.key}`}>
       <div className="q-head">
         <span className="bold">{t('result.questionN', { n })}</span>
         <Select className="sm" style={{ width: 'auto', minWidth: 200 }} value={q.type} onChange={(e) => changeType(e.target.value as QuestionType)}>
@@ -409,6 +409,40 @@ export function TestBuilder() {
   const subject = subjectOptions.find((s) => s.id === meta.subjectId);
   const maxScore = useMemo(() => questions.reduce((s, q) => s + (Number(q.score) || 0), 0), [questions]);
   const invalidCount = questions.filter((q) => questionErrors(q).length).length;
+  /** What exactly is missing: one line per question (and for the main info), so the teacher can jump to it. */
+  const problems = useMemo(
+    () =>
+      questions
+        .map((q, i) => ({ key: q.key, n: i + 1, errors: questionErrors(q) }))
+        .filter((x) => x.errors.length),
+    [questions],
+  );
+  const goToQuestion = (key: string) => {
+    setShowErrors(true);
+    setStep(1);
+    setTimeout(() => document.getElementById(`q-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  };
+  const problemList = (
+    <ul className="fix-list">
+      {!meta.title.trim() && (
+        <li>
+          <button type="button" className="link" onClick={() => { setMetaTouched(true); setStep(0); }}>
+            {t('builder.stepMain')}
+          </button>
+          : {t('builder.fix.title')}
+        </li>
+      )}
+      {!questions.length && <li>{t('builder.fix.noQuestions')}</li>}
+      {problems.map((p) => (
+        <li key={p.key}>
+          <button type="button" className="link" onClick={() => goToQuestion(p.key)}>
+            {t('result.questionN', { n: p.n })}
+          </button>
+          : {p.errors.map((e) => t(`qerr.${e}`)).join(', ')}
+        </li>
+      ))}
+    </ul>
+  );
   const metaValid = meta.title.trim() && meta.subjectId !== '';
   const setM = (p: Partial<Meta>) => setMeta((m) => ({ ...m, ...p }));
 
@@ -589,6 +623,12 @@ export function TestBuilder() {
               {showErrors && invalidCount > 0 && <Badge tone="red">{t('builder.invalidN', { n: invalidCount })}</Badge>}
             </div>
           </div>
+          {showErrors && invalidCount > 0 && (
+            <div className="alert error" style={{ display: 'block' }}>
+              <b>{t('builder.fixBeforePublish')}</b>
+              {problemList}
+            </div>
+          )}
           <fieldset disabled={locked} style={{ border: 'none', padding: 0, margin: 0 }} className="stack">
             {questions.map((q, i) => (
               <QuestionEditor
@@ -713,7 +753,12 @@ export function TestBuilder() {
             <dt>{t('builder.stepAssign')}</dt>
             <dd>{assignGroups.length ? groups.data?.filter((g) => assignGroups.includes(g.id)).map((g) => g.name).join(', ') : t('builder.noAssign')}</dd>
           </dl>
-          {invalidCount > 0 && <div className="alert error mt">{t('builder.invalidN', { n: invalidCount })}</div>}
+          {(invalidCount > 0 || !meta.title.trim() || !questions.length) && (
+            <div className="alert error mt" style={{ display: 'block' }}>
+              <b>{t('builder.fixBeforePublish')}</b>
+              {problemList}
+            </div>
+          )}
           {existing.data && existing.data.status !== 'draft' && <div className="alert info mt">{t('builder.alreadyPublished')}</div>}
           <div className="row wrap mt" style={{ justifyContent: 'flex-end' }}>
             <Button onClick={saveDraft} loading={busy}>

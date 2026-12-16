@@ -1263,4 +1263,8 @@ export const ru: Record<string, string> = {
   "essay.readOnly": "Только просмотр: эссе оценивает автор теста или администратор.",
   "take.face.timerWaits": "Время теста ({n} мин) начнётся после подтверждения Face ID",
   "take.face.timerWaitsNoLimit": "Время теста начнётся после подтверждения Face ID",
+  "builder.fixBeforePublish": "Перед публикацией исправьте:",
+  "builder.fix.title": "не указано название теста",
+  "builder.fix.noQuestions": "в тесте пока нет вопросов",
+  "take.backHome": "На главную",
 };

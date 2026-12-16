@@ -1246,4 +1246,8 @@ export const uz: Record<string, string> = {
   "essay.readOnly": "Siz faqat ko'ra olasiz: esseni test muallifi yoki administrator baholaydi.",
   "take.face.timerWaits": "Test vaqti ({n} daqiqa) Face ID tasdiqlangandan keyin boshlanadi",
   "take.face.timerWaitsNoLimit": "Test vaqti Face ID tasdiqlangandan keyin boshlanadi",
+  "builder.fixBeforePublish": "Nashr qilishdan oldin quyidagilarni tuzating:",
+  "builder.fix.title": "test nomi kiritilmagan",
+  "builder.fix.noQuestions": "testda hali savol yo'q",
+  "take.backHome": "Bosh sahifaga qaytish",
 };

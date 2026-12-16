@@ -687,3 +687,5 @@ kbd { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, C
 .essay-grade { border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
 .essay-crit { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
 .essay-settings .field { margin: 0; }
+.fix-list { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-weight: 400; }
+.fix-list .link { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }

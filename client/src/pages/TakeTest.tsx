@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, ArrowRight, Bookmark, Check, CloudOff, Flag, Loader2, ShieldAlert, Timer } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Bookmark, Check, CloudOff, Flag, Home, Loader2, ShieldAlert, Timer } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../api';
@@ -495,9 +495,14 @@ export function TakeTest() {
                   : t('take.face.timerWaitsNoLimit')
                 : `${t('take.timeLeft')}: ${timeText}`}
             </span>
-            <Button variant="primary" loading={cameraBusy} disabled={!!data.face_required && !data.face_verified} onClick={startProctored}>
-              {t('take.proctor.start')}
-            </Button>
+            <div className="row gap-sm wrap">
+              <Button onClick={() => nav('/app')}>
+                <Home size={17} /> {t('take.backHome')}
+              </Button>
+              <Button variant="primary" loading={cameraBusy} disabled={!!data.face_required && !data.face_verified} onClick={startProctored}>
+                {t('take.proctor.start')}
+              </Button>
+            </div>
           </div>
         </Card>
       </div>
