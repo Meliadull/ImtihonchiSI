@@ -30,6 +30,10 @@ interface AttemptData {
   warning_detail?: string | null;
   /** Restrictions frozen when the attempt started. */
   rules?: RuleSet | null;
+  /** Camera rules: seconds before a problem counts as a violation. */
+  limits?: Record<string, number> | null;
+  /** Whether the small live camera picture is shown during the test. */
+  camera_preview?: boolean;
   /** Identity check: questions arrive only after the face matches the account's Face ID. */
   face_required?: boolean;
   face_verified?: boolean;
@@ -241,7 +245,22 @@ export function TakeTest() {
 
   // Full screen is not required: entering or leaving it (F11) is not a violation.
   /** Rules in a given mode, as short text for the rules screen. */
-  const ruleLines = (rules: RuleSet | null | undefined, m: 'block' | 'violation') => [
+  /** Camera incident (e.g. a second face): kept with its times for the proctor. keepalive: it may be sent as the page closes. */
+  const recordIncident = useCallback(
+    (type: string, from: number, to: number) => {
+      const off = clockOffset.current;
+      fetch(`/api/attempts/${id}/incidents`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, startedAt: new Date(from + off).toISOString(), endedAt: new Date(to + off).toISOString() }),
+        credentials: 'same-origin',
+        keepalive: true,
+      }).catch(() => null);
+    },
+    [id],
+  );
+
+  const ruleLines = (rules: RuleSet | null | undefined, m: 'block' | 'violation' | 'log') => [
     ...EVENT_RULES.filter((id) => rules?.[id] === m).map((id) => t(`proctor.rule.${id}`)),
     ...KEY_RULES.filter((r) => rules?.[r.id] === m).map((r) => r.label),
   ];
@@ -460,6 +479,11 @@ export function TakeTest() {
                 <b>{t('take.proctor.blockedList')}</b> {ruleLines(data.rules, 'block').join('; ')}.
               </li>
             )}
+            {ruleLines(data.rules, 'log').length > 0 && (
+              <li>
+                <b>{t('take.proctor.loggedList')}</b> {ruleLines(data.rules, 'log').join('; ')}.
+              </li>
+            )}
             {needsCamera(data.rules) && <li>{t('take.camera.gate')}</li>}
             {data.face_required && <li>{t('take.face.gate')}</li>}
             <li>{t('take.proctor.rule.prepare')}</li>
@@ -511,7 +535,7 @@ export function TakeTest() {
 
   return (
     <div className={`take${data.proctored && data.rules?.ev_clipboard !== 'off' ? ' proctored' : ''}`}>
-      {camera && armed && data.rules && <CameraProctor stream={camera.stream} tracker={camera.tracker} rules={data.rules} onBreach={(type) => report({ type })} />}
+      {camera && armed && data.rules && <CameraProctor stream={camera.stream} tracker={camera.tracker} rules={data.rules} limits={data.limits} preview={data.camera_preview !== false} onBreach={(type) => report({ type })} onIncident={recordIncident} />}
       <header className="take-head">
         <div className="subj">{sn(data.test.subject).slice(0, 1)}</div>
         <div className="grow">

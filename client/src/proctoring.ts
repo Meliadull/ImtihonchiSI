@@ -7,7 +7,7 @@ import type { TFn } from './i18n';
  *   block     — it does nothing and a short "not allowed" notice is shown;
  *   violation — the first one warns, the second ends the attempt.
  */
-export type RuleMode = 'off' | 'block' | 'violation';
+export type RuleMode = 'off' | 'block' | 'violation' | 'log';
 export type RuleSet = Record<string, RuleMode>;
 
 export interface KeyRule {
@@ -62,7 +62,7 @@ export const CAMERA_RULES = ['ev_face_missing', 'ev_face_multiple', 'ev_look_awa
 export const EVENT_RULES = ['ev_window_blur', 'ev_tab_hidden', 'ev_context_menu', 'ev_clipboard', ...CAMERA_RULES];
 
 /** Does this attempt watch the camera? */
-export const needsCamera = (rules?: RuleSet | null) => !!rules && CAMERA_RULES.some((id) => rules[id] === 'violation');
+export const needsCamera = (rules?: RuleSet | null) => !!rules && CAMERA_RULES.some((id) => rules[id] === 'violation' || rules[id] === 'log');
 
 /** The browser keeps these to itself: a page cannot catch them (opening a new tab is caught as leaving the page). */
 export const UNCATCHABLE_KEYS = ['Ctrl+N', 'Ctrl+T', 'Ctrl+W'];

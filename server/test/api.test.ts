@@ -412,9 +412,14 @@ describe('taking a test', () => {
     const early = await call('PUT', `/attempts/${id}/answers`, { cookie: s, body: { answers: [{ questionId: 1, answer: null }] } });
     assert.equal(early.status, 403);
     assert.equal(early.data.error, 'face_verification_required');
+    // A rule changed while the student waits at the identity check applies: the test starts after the check.
+    assert.equal(locked.rules.key_f12, 'violation');
+    await call('PUT', '/proctoring', { cookie: admin, body: { rules: { key_f12: 'off' } } });
     const ok = await call('POST', `/attempts/${id}/verify-face`, { cookie: s, body: { challengeId: await challenge(), frames: frames('alice') } });
     assert.equal(ok.status, 200);
     const started = (await call('GET', `/attempts/${id}`, { cookie: s })).data;
+    assert.equal(started.rules.key_f12, 'off', 'rules are taken when the test really starts');
+    await call('PUT', '/proctoring', { cookie: admin, body: { rules: { key_f12: 'violation' } } });
     const left = Date.parse(started.deadline_at) - Date.now();
     assert.ok(left > (locked.duration_min - 1) * 60_000 && left <= locked.duration_min * 60_000, 'the clock starts after the face check');
     assert.ok(started.started_at > locked.started_at || started.started_at === locked.started_at);
@@ -456,6 +461,93 @@ describe('taking a test', () => {
     const log = (await call('GET', '/audit?action=proctoring.update', { cookie: admin })).data;
     assert.deepEqual(log.items[0].metadata ? JSON.parse(log.items[0].metadata).key_f12 : null, { from: 'violation', to: 'off' });
     await call('PUT', '/proctoring', { cookie: admin, body: { rules: { key_f12: 'violation' } } });
+  });
+
+  it('camera time limits: the administrator sets the seconds, attempts keep the values they started with', async () => {
+    const admin = await login('admin');
+    const info = (await call('GET', '/proctoring', { cookie: admin })).data;
+    assert.deepEqual(info.limits, { ev_face_missing: 5, ev_face_multiple: 2, ev_look_away: 5 });
+    assert.equal((await call('PUT', '/proctoring', { cookie: admin, body: { limits: { ev_face_missing: 0 } } })).status, 400);
+    assert.equal((await call('PUT', '/proctoring', { cookie: admin, body: { limits: { ev_face_missing: 2.5 } } })).status, 400);
+    assert.equal((await call('PUT', '/proctoring', { cookie: admin, body: { limits: { key_f12: 3 } } })).status, 400);
+    assert.equal((await call('PUT', '/proctoring', { cookie: await login('teacher'), body: { limits: { ev_look_away: 9 } } })).status, 403);
+    const ok = await call('PUT', '/proctoring', { cookie: admin, body: { limits: { ev_look_away: 9 } } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.data.limits.ev_look_away, 9);
+    assert.equal(ok.data.limits.ev_face_missing, 5, 'limits not sent keep their value');
+    const log = (await call('GET', '/audit?action=proctoring.update', { cookie: admin })).data;
+    assert.deepEqual(JSON.parse(log.items[0].metadata).ev_look_away_seconds, { from: 5, to: 9 });
+    // A new attempt takes the new value; a later change does not reach it.
+    const s = await login('student');
+    const t = await login('teacher');
+    const me = (await call('GET', '/auth/me', { cookie: s })).data.user;
+    const mine = (await call('GET', '/subjects?mine=1', { cookie: t })).data as any[];
+    const created = await call('POST', '/tests', { cookie: t, body: { title: 'Limits', subjectId: mine[0].id } });
+    const testId = created.data.id;
+    await call('PUT', `/tests/${testId}/questions`, { cookie: t, body: { questions: [{ type: 'single', text: 'q', score: 1, options: [{ text: 'a', isCorrect: true }, { text: 'b', isCorrect: false }] }] } });
+    await call('POST', `/tests/${testId}/status`, { cookie: t, body: { status: 'published' } });
+    const asg = await call('POST', '/assignments', {
+      cookie: t,
+      body: { testId, groupIds: [], userIds: [me.id], startsAt: new Date(Date.now() - 1000).toISOString(), endsAt: new Date(Date.now() + 86400_000).toISOString(), durationMin: 10, attemptsLimit: 1, passScore: 50, showResult: true, showAnswers: false },
+    });
+    const start = await call('POST', '/attempts', { cookie: s, body: { assignmentId: asg.data.ids[0] } });
+    assert.equal(start.status, 201);
+    await call('PUT', '/proctoring', { cookie: admin, body: { limits: { ev_look_away: 5 } } });
+    const att = (await call('GET', `/attempts/${start.data.id}`, { cookie: s })).data;
+    assert.equal(att.limits.ev_look_away, 9);
+    assert.equal(att.rules.ev_clipboard, 'block', 'the stored limits do not disturb the rules');
+    // Camera incidents are recorded only for rules that are on.
+    const inc = (type: string, from: number, to: number) =>
+      call('POST', `/attempts/${start.data.id}/incidents`, { cookie: s, body: { type, startedAt: new Date(from).toISOString(), endedAt: new Date(to).toISOString() } });
+    assert.equal((await inc('ev_face_multiple', Date.now() - 4000, Date.now())).status, 400, 'rule is off');
+  });
+
+  it('camera rules in "record" mode: second-face times are kept for the proctor, the student is not punished', async () => {
+    const admin = await login('admin');
+    assert.equal((await call('PUT', '/proctoring', { cookie: admin, body: { rules: { ev_face_multiple: 'block' } } })).status, 400);
+    assert.equal((await call('PUT', '/proctoring', { cookie: admin, body: { rules: { key_f12: 'log' } } })).status, 400, 'only camera rules can be recorded');
+    assert.equal((await call('PUT', '/proctoring', { cookie: admin, body: { rules: { ev_face_multiple: 'log' } } })).status, 200);
+    const s = await login('student');
+    const t = await login('teacher');
+    const me = (await call('GET', '/auth/me', { cookie: s })).data.user;
+    const mine = (await call('GET', '/subjects?mine=1', { cookie: t })).data as any[];
+    const testId = (await call('POST', '/tests', { cookie: t, body: { title: 'Incidents', subjectId: mine[0].id } })).data.id;
+    await call('PUT', `/tests/${testId}/questions`, { cookie: t, body: { questions: [{ type: 'single', text: 'q', score: 1, options: [{ text: 'a', isCorrect: true }, { text: 'b', isCorrect: false }] }] } });
+    await call('POST', `/tests/${testId}/status`, { cookie: t, body: { status: 'published' } });
+    const asg = await call('POST', '/assignments', {
+      cookie: t,
+      body: { testId, groupIds: [], userIds: [me.id], startsAt: new Date(Date.now() - 1000).toISOString(), endsAt: new Date(Date.now() + 86400_000).toISOString(), durationMin: 10, attemptsLimit: 1, passScore: 50, showResult: true, showAnswers: false },
+    });
+    const id = (await call('POST', '/attempts', { cookie: s, body: { assignmentId: asg.data.ids[0] } })).data.id;
+    const att = (await call('GET', `/attempts/${id}`, { cookie: s })).data;
+    assert.equal(att.rules.ev_face_multiple, 'log');
+    // Recording mode is not a violation.
+    assert.equal((await call('POST', `/attempts/${id}/violation`, { cookie: s, body: { type: 'ev_face_multiple' } })).data.error, 'rule_not_enforced');
+    await new Promise((r) => setTimeout(r, 1200));
+    const now = Date.now();
+    const inc = (type: string, from: number, to: number) =>
+      call('POST', `/attempts/${id}/incidents`, { cookie: s, body: { type, startedAt: new Date(from).toISOString(), endedAt: new Date(to).toISOString() } });
+    assert.equal((await inc('ev_face_multiple', now - 3000, now)).status, 201);
+    assert.equal((await inc('ev_look_away', now - 3000, now)).status, 400, 'that rule is off');
+    assert.equal((await inc('ev_face_multiple', now, now - 1000)).status, 400);
+    assert.equal((await call('POST', `/attempts/${id}/incidents`, { cookie: t, body: { type: 'ev_face_multiple', startedAt: new Date(now - 2000).toISOString(), endedAt: new Date(now).toISOString() } })).status, 403);
+    assert.equal((await call('POST', `/attempts/${id}/finish`, { cookie: s, body: {} })).status, 200);
+    // The last incident is closed when the page closes, just after finishing.
+    assert.equal((await inc('ev_face_multiple', Date.now() - 1500, Date.now())).status, 201);
+    const forStaff = (await call('GET', `/attempts/${id}/result`, { cookie: t })).data;
+    assert.equal(forStaff.incidents.length, 2);
+    assert.equal(forStaff.incidents[0].type, 'ev_face_multiple');
+    assert.ok(forStaff.incidents[0].duration_sec >= 1);
+    assert.equal((await call('GET', `/attempts/${id}/result`, { cookie: s })).data.incidents, undefined, 'the student does not see them');
+    assert.equal(forStaff.finish_reason, 'manual');
+    // The small camera picture can be switched off; attempts keep the value they started with.
+    assert.equal(att.camera_preview, true);
+    const pv = await call('PUT', '/proctoring', { cookie: admin, body: { cameraPreview: false } });
+    assert.equal(pv.data.camera_preview, false);
+    await call('PUT', '/proctoring', { cookie: admin, body: { cameraPreview: true } });
+    const list = (await call('GET', '/results', { cookie: t, body: undefined })).data;
+    assert.equal(list.items.find((r: any) => r.id === id)?.incidents, 2);
+    await call('PUT', '/proctoring', { cookie: admin, body: { rules: { ev_face_multiple: 'off' } } });
   });
 
   it('the same test cannot be assigned twice to a group while open', async () => {

@@ -467,6 +467,21 @@ export function migrate() {
       db.exec('PRAGMA foreign_keys = ON');
     }
   }
+  if (user_version < 13) {
+    // Camera incidents (e.g. a second face in the frame) with their times, for the proctor to review.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS attempt_incidents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        attempt_id INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT NOT NULL,
+        duration_sec INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_incidents_attempt ON attempt_incidents(attempt_id);
+      PRAGMA user_version = 13;
+    `);
+  }
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     run('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', key, value);
   }

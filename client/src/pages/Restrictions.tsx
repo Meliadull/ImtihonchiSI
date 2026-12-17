@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { put, useApi } from '../api';
 import { useMe } from '../auth';
-import { Badge, Button, Card, Confirm, Loader, PageHead, useAction, type Tone } from '../components/ui';
+import { Badge, Button, Card, Confirm, Input, ToggleRow, Loader, PageHead, useAction, type Tone } from '../components/ui';
 import { useFormat, useI18n } from '../i18n';
 import { CAMERA_RULES, CLIPBOARD_KEYS, EVENT_RULES, KEY_RULES, UNCATCHABLE_KEYS, type RuleMode, type RuleSet } from '../proctoring';
 
@@ -16,12 +16,16 @@ interface CatalogItem {
 interface RulesInfo {
   catalog: CatalogItem[];
   rules: RuleSet;
+  limits: Record<string, number>;
+  camera_preview: boolean;
+  limit_defaults: Record<string, number>;
+  limit_range: [number, number];
   updated_at: string | null;
   updated_by: string | null;
 }
 
 const MODES: RuleMode[] = ['off', 'block', 'violation'];
-const TONE: Record<RuleMode, Tone> = { off: 'gray', block: 'orange', violation: 'red' };
+const TONE: Record<RuleMode, Tone> = { off: 'gray', block: 'orange', violation: 'red', log: 'blue' };
 const GROUPS = ['devtools', 'other'] as const;
 const CLIPBOARD = 'ev_clipboard';
 const FACE = 'face_verify';
@@ -29,7 +33,8 @@ const FACE = 'face_verify';
 function ModePicker({ value, allowed, onChange, labels }: { value: RuleMode; allowed: RuleMode[]; onChange: (m: RuleMode) => void; labels?: string }) {
   const { t } = useI18n();
   // A rule with only two modes (e.g. the identity check: off / required) shows just those.
-  const shown = allowed.length === 2 && !allowed.includes('violation') ? allowed : MODES;
+  // Camera rules: off / record / violation.
+  const shown = (allowed.length === 2 && !allowed.includes('violation')) || allowed.includes('log') ? allowed : MODES;
   return (
     <div className="seg mode-seg" role="radiogroup">
       {shown.map((m) => {
@@ -64,16 +69,34 @@ export function RestrictionsPanel({ onDirtyChange }: { onDirtyChange?: (dirty: b
   const editable = me.role === 'admin';
   const state = useApi<RulesInfo>('/proctoring');
   const [draft, setDraft] = useState<RuleSet | null>(null);
+  /** Camera rules: seconds before a problem counts (kept as text while typing). */
+  const [limits, setLimits] = useState<Record<string, string>>({});
+  const [preview, setPreview] = useState(true);
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const { busy, run } = useAction();
 
   useEffect(() => {
-    if (state.data) setDraft(state.data.rules);
+    if (state.data) {
+      setDraft(state.data.rules);
+      setLimits(Object.fromEntries(Object.entries(state.data.limits).map(([k, v]) => [k, String(v)])));
+      setPreview(state.data.camera_preview);
+    }
   }, [state.data]);
 
   const catalog = useMemo(() => new Map((state.data?.catalog ?? []).map((c) => [c.id, c])), [state.data]);
   const saved = state.data?.rules;
-  const changes = draft && saved ? Object.keys(saved).filter((id) => saved[id] !== draft[id]).length : 0;
+  const savedLimits = state.data?.limits;
+  const [minSec, maxSec] = state.data?.limit_range ?? [1, 120];
+  const limitValid = (id: string) => {
+    const n = Number(limits[id]);
+    return Number.isInteger(n) && n >= minSec && n <= maxSec;
+  };
+  const limitChanged = (id: string) => !!savedLimits && String(savedLimits[id]) !== limits[id];
+  const limitsInvalid = Object.keys(limits).some((id) => !limitValid(id));
+  const changes =
+    (draft && saved ? Object.keys(saved).filter((id) => saved[id] !== draft[id]).length : 0) +
+    (savedLimits ? Object.keys(savedLimits).filter(limitChanged).length : 0) +
+    (state.data && state.data.camera_preview !== preview ? 1 : 0);
   const dirty = editable && changes > 0;
 
   const dirtyRef = useRef(dirty);
@@ -111,14 +134,25 @@ export function RestrictionsPanel({ onDirtyChange }: { onDirtyChange?: (dirty: b
       for (const c of catalog.values()) if (c.kind !== 'check' && c.modes.includes(m)) next[c.id] = m;
       return next;
     });
-  const reset = () =>
+  const reset = () => {
     setDraft((d) => {
       const next = { ...d! };
       for (const c of catalog.values()) next[c.id] = c.default;
       return next;
     });
+    if (state.data) setLimits(Object.fromEntries(Object.entries(state.data.limit_defaults).map(([k, v]) => [k, String(v)])));
+    setPreview(true);
+  };
+  const cancel = () => {
+    setDraft(saved!);
+    if (savedLimits) setLimits(Object.fromEntries(Object.entries(savedLimits).map(([k, v]) => [k, String(v)])));
+    if (state.data) setPreview(state.data.camera_preview);
+  };
   const confirm = () =>
-    run(() => put<RulesInfo>('/proctoring', { rules: draft }), t('proctor.saved')).then((r) => r && state.setData(r));
+    run(
+      () => put<RulesInfo>('/proctoring', { rules: draft, limits: Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)])), cameraPreview: preview }),
+      t('proctor.saved'),
+    ).then((r) => r && state.setData(r));
 
   const control = (id: string, labels?: string) => {
     const c = catalog.get(id);
@@ -257,6 +291,15 @@ export function RestrictionsPanel({ onDirtyChange }: { onDirtyChange?: (dirty: b
 
             <Card title={<h2 className="row gap-sm"><Cctv /> {t('proctor.camera')}</h2>} flush>
               <div className="alert info small" style={{ margin: '0 16px 12px' }}>{t('proctor.cameraText')}</div>
+              <div className={`cam-preview-row${editable && state.data && state.data.camera_preview !== preview ? ' rule-changed' : ''}`}>
+                <ToggleRow
+                  title={t('proctor.preview')}
+                  hint={t(preview ? 'proctor.previewOn' : 'proctor.previewOff')}
+                  checked={preview}
+                  disabled={!editable}
+                  onChange={setPreview}
+                />
+              </div>
               <div className="table-wrap">
                 <table className="table restr-table">
                   <thead>
@@ -267,10 +310,29 @@ export function RestrictionsPanel({ onDirtyChange }: { onDirtyChange?: (dirty: b
                   </thead>
                   <tbody>
                     {CAMERA_RULES.map((id) => (
-                      <tr key={id} className={changedCls(id)}>
+                      <tr key={id} className={changedCls(id) || (editable && limitChanged(id) ? 'rule-changed' : '')}>
                         <td>
                           <b>{t(`proctor.rule.${id}`)}</b>
-                          <div className="muted small">{t(`proctor.hint.${id}`)}</div>
+                          <div className="muted small">{t(`proctor.hint.${id}`, { n: limits[id] || info.limits[id] })}</div>
+                          <div className="limit-row small">
+                            {t(draft[id] === 'log' ? 'proctor.limitLabelLog' : 'proctor.limitLabel')}
+                            {editable ? (
+                              <Input
+                                type="number"
+                                min={minSec}
+                                max={maxSec}
+                                step={1}
+                                className={`sm limit-input${limitValid(id) ? '' : ' invalid'}`}
+                                value={limits[id] ?? ''}
+                                aria-label={t('proctor.limitLabel')}
+                                onChange={(e) => setLimits((l) => ({ ...l, [id]: e.target.value }))}
+                              />
+                            ) : (
+                              <b>{info.limits[id]}</b>
+                            )}
+                            {t('proctor.seconds')}
+                            {editable && !limitValid(id) && <span className="text-danger">{t('proctor.limitRange', { min: minSec, max: maxSec })}</span>}
+                          </div>
                         </td>
                         <td className="mode-cell">{control(id)}</td>
                       </tr>
@@ -284,10 +346,10 @@ export function RestrictionsPanel({ onDirtyChange }: { onDirtyChange?: (dirty: b
               <div className="restr-footer">
                 <span className={dirty ? 'unsaved' : 'muted'}>{dirty ? t('proctor.unsaved', { count: changes }) : t('proctor.noChanges')}</span>
                 <div className="row gap-sm">
-                  <Button disabled={!dirty || busy} onClick={() => setDraft(saved!)}>
+                  <Button disabled={!dirty || busy} onClick={cancel}>
                     {t('proctor.cancel')}
                   </Button>
-                  <Button variant="primary" disabled={!dirty} loading={busy} onClick={confirm}>
+                  <Button variant="primary" disabled={!dirty || limitsInvalid} loading={busy} onClick={confirm}>
                     <ShieldCheck /> {t('proctor.confirm')}
                   </Button>
                 </div>
@@ -302,7 +364,7 @@ export function RestrictionsPanel({ onDirtyChange }: { onDirtyChange?: (dirty: b
                 danger
                 onConfirm={() => {
                   dirtyRef.current = false;
-                  setDraft(saved!);
+                  cancel();
                   navigate(leaveTo);
                 }}
                 onClose={() => setLeaveTo(null)}

@@ -1,4 +1,4 @@
-import { Download, FileSpreadsheet } from 'lucide-react';
+import { Cctv, Download, FileSpreadsheet } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { downloadUrl, useApi } from '../api';
@@ -92,6 +92,11 @@ export function Results() {
                           <tr key={r.id} className="click" onClick={() => nav(`/app/attempts/${r.id}/result`)}>
                             <td className="bold">
                               {r.last_name} {r.first_name}
+                              {r.incidents > 0 && (
+                                <span className="badge blue" style={{ marginLeft: 6 }} title={t('incidents.badgeTitle')}>
+                                  <Cctv size={12} /> {r.incidents}
+                                </span>
+                              )}
                             </td>
                             <td>{r.group_name}</td>
                             <td>

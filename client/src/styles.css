@@ -689,3 +689,18 @@ kbd { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, C
 .essay-settings .field { margin: 0; }
 .fix-list { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-weight: 400; }
 .fix-list .link { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.limit-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; color: var(--muted); }
+.limit-row b { color: var(--text); }
+.limit-input { width: 72px !important; }
+.limit-input.invalid { border-color: var(--red); }
+.limit-row .text-danger { color: var(--red); }
+.dot.m-log { background: var(--primary); }
+.mode-seg button.active.m-log { color: var(--primary); }
+/* Mini camera picture switched off: the video keeps running for tracking but is not visible. */
+.cam-pip.no-preview { width: auto; border: 0; background: transparent; box-shadow: none; }
+.cam-pip.no-preview video { position: absolute; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+.cam-pip.no-preview .cam-pip-label { border-radius: 10px; border: 2px solid var(--orange); }
+.cam-pip.no-preview.idle { visibility: hidden; }
+.cam-preview-row { padding: 0 16px 12px; }
+.cam-preview-row.rule-changed { background: color-mix(in srgb, var(--orange) 8%, transparent); }
+.cam-pip-label .dot { position: static; min-width: 0; padding: 0; border: 0; }

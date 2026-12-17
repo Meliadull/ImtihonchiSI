@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, EyeOff, Hourglass, Info, MinusCircle, PenLine, RotateCcw, ShieldAlert, Trophy, XCircle } from 'lucide-react';
+import { Cctv, CheckCircle2, Clock, EyeOff, Hourglass, Info, MinusCircle, PenLine, RotateCcw, ShieldAlert, Trophy, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, useApi } from '../api';
@@ -96,6 +96,49 @@ function ReviewItem({ q, n }: { q: any; n: number }) {
         </div>
       )}
     </Card>
+  );
+}
+
+/** Camera incidents (a second face, no face, looking away) with when they happened: for the proctor to check. */
+function Incidents({ r }: { r: any }) {
+  const { t } = useI18n();
+  const f = useFormat();
+  const offset = (iso: string) => {
+    const s = Math.max(0, Math.round((Date.parse(iso) - Date.parse(r.started_at)) / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return (
+    <div className="mt" style={{ maxWidth: 820, margin: '24px auto 0' }}>
+      <Card flush title={<h2 className="row gap-sm"><Cctv /> {t('incidents.title', { n: r.incidents.length })}</h2>}>
+        <div className="alert info small" style={{ margin: '0 16px 12px' }}>{t('incidents.hint')}</div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('incidents.what')}</th>
+                <th>{t('incidents.when')}</th>
+                <th>{t('incidents.atMinute')}</th>
+                <th>{t('incidents.duration')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.incidents.map((x: any, i: number) => (
+                <tr key={i}>
+                  <td className="bold">{t(`proctor.rule.${x.type}`)}</td>
+                  <td className="nowrap">
+                    {time(x.started_at)} – {time(x.ended_at)}
+                    <div className="tiny muted">{f.date(x.started_at)}</div>
+                  </td>
+                  <td className="nowrap">{offset(x.started_at)}</td>
+                  <td className="nowrap">{t('incidents.seconds', { n: x.duration_sec })}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
   );
 }
 
@@ -272,6 +315,7 @@ export function AttemptResult() {
               </div>
             )}
           </div>
+          {r.incidents?.length > 0 && <Incidents r={r} />}
           {r.essays?.length > 0 && (
             <div className="stack mt" style={{ maxWidth: 820, margin: '24px auto 0' }}>
               <h2>{t(me.role === 'student' ? 'essay.myEssays' : 'essay.essays')}</h2>

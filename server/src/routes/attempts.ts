@@ -15,7 +15,7 @@ import {
   type AttemptRow,
 } from '../services/attempts.js';
 import { closestFace, decodeDescriptor, distance, hasFace, MATCH_DISTANCE, verifyLiveness } from '../services/face.js';
-import { attemptRules, currentRules, RULE_IDS } from '../services/proctoring.js';
+import { attemptLimits, attemptPreview, attemptRules, currentRules, RULE_IDS, rulesSnapshot } from '../services/proctoring.js';
 import { loadQuestions } from '../services/tests.js';
 
 export const attemptsRouter = Router();
@@ -109,7 +109,7 @@ attemptsRouter.post('/', requireRole('student'), (req, res) => {
       JSON.stringify(optionOrder),
       req.ip ?? null,
       // Practice is not proctored; real tests keep the restrictions in force when they start.
-      rules ? JSON.stringify(rules) : null,
+      rules ? rulesSnapshot() : null,
     );
     return { id, resumed: false, testId: test.id, attemptNo: used + 1 };
   });
@@ -166,6 +166,8 @@ attemptsRouter.get('/:id', (req, res) => {
     // Proctoring (leaving the window ends the attempt) applies to real tests, not to practice.
     proctored: !test.is_sample,
     rules: test.is_sample ? null : attemptRules(a.proctor_rules),
+    limits: test.is_sample ? null : attemptLimits(a.proctor_rules),
+    camera_preview: attemptPreview(a.proctor_rules),
     warning: a.warning ?? null,
     warning_detail: a.warning_detail ?? null,
     face_required: faceReq,
@@ -270,9 +272,55 @@ attemptsRouter.post('/:id/verify-face', faceLimiter, async (req, res) => {
   // The test time starts now, not when the attempt was opened.
   const asg = get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', a.assignment_id)!;
   const t = now();
-  run('UPDATE attempts SET face_verified_at = ?, started_at = ?, deadline_at = ? WHERE id = ?', t, t, attemptDeadline(asg, test), a.id);
+  // The test really starts here, so it runs under the restrictions in force now (an attempt opened earlier
+  // and left at the identity check must not keep older rules).
+  run(
+    'UPDATE attempts SET face_verified_at = ?, started_at = ?, deadline_at = ?, proctor_rules = ? WHERE id = ?',
+    t,
+    t,
+    attemptDeadline(asg, test),
+    rulesSnapshot(),
+    a.id,
+  );
   audit(req, 'attempt.face_verified', { entityType: 'attempt', entityId: a.id, metadata: meta });
   res.json({ verified: true });
+});
+
+/** Camera rules that are recorded with their times (the student's browser reports how long the problem lasted). */
+const CAMERA_RULES = ['ev_face_missing', 'ev_face_multiple', 'ev_look_away'] as const;
+
+/**
+ * A camera incident: e.g. a second face stayed in the frame longer than the limit. Kept with its start and end
+ * so the proctor can check that moment after the test. Accepted shortly after the attempt ends too, because the
+ * last incident is closed when the test page closes.
+ */
+attemptsRouter.post('/:id/incidents', (req, res) => {
+  const me = user(req);
+  const a = loadAttempt(int(req.params.id));
+  if (a.user_id !== me.id) throw forbidden();
+  const b = parse(
+    z.object({ type: z.enum(CAMERA_RULES), startedAt: z.string().datetime(), endedAt: z.string().datetime() }),
+    req.body,
+  );
+  const mode = attemptRules(a.proctor_rules)[b.type];
+  if (mode !== 'log' && mode !== 'violation') throw badRequest('rule_not_enforced');
+  const late = a.status === 'completed' && a.completed_at && Date.now() - Date.parse(a.completed_at) > 2 * 60_000;
+  if (a.status !== 'in_progress' && (a.status !== 'completed' || late)) throw conflict('attempt_closed');
+  // Times are kept inside the attempt and never in the future.
+  const from = Math.max(Date.parse(b.startedAt), Date.parse(a.started_at));
+  const to = Math.min(Date.parse(b.endedAt), Date.now(), a.completed_at ? Date.parse(a.completed_at) + 5_000 : Infinity);
+  if (!(to > from)) throw badRequest('invalid_time');
+  const count = get<{ c: number }>('SELECT COUNT(*) AS c FROM attempt_incidents WHERE attempt_id = ?', a.id)!.c;
+  if (count >= 500) return res.json({ ok: true, skipped: true });
+  run(
+    'INSERT INTO attempt_incidents (attempt_id, type, started_at, ended_at, duration_sec) VALUES (?, ?, ?, ?, ?)',
+    a.id,
+    b.type,
+    new Date(from).toISOString(),
+    new Date(to).toISOString(),
+    Math.max(1, Math.round((to - from) / 1000)),
+  );
+  res.status(201).json({ ok: true });
 });
 
 /** What the browser reported when the student left the test window. */
@@ -357,6 +405,10 @@ attemptsRouter.get('/:id/result', (req, res) => {
     can_open_test: !test.is_sample && (me.role === 'admin' || me.role === 'auditor' || test.teacher_id === me.id),
     is_practice: !!test.is_sample,
     pending_review: !!a.pending_review,
+    // Camera incidents with their times: for staff only.
+    incidents: staff
+      ? all('SELECT type, started_at, ended_at, duration_sec FROM attempt_incidents WHERE attempt_id = ? ORDER BY started_at', a.id)
+      : undefined,
     // The student always sees their own essays with the teacher's comments once they are graded.
     essays: essaysOf(a, test.id, staff || !a.pending_review),
   };
